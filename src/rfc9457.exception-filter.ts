@@ -1,5 +1,5 @@
 import { ArgumentsHost, Catch, HttpException, Inject, Logger } from '@nestjs/common';
-import { validateHeaderName, validateHeaderValue } from 'node:http';
+import { STATUS_CODES, validateHeaderName, validateHeaderValue } from 'node:http';
 import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
 import { ProblemDetailsFactory } from './problem-details.factory';
 import {
@@ -21,12 +21,17 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
    */
   private readonly warnedDecoratedClasses = new WeakSet<object>();
 
+  private readonly options: Rfc9457ModuleOptions;
+
   constructor(
     private readonly factory: ProblemDetailsFactory,
-    @Inject(RFC9457_MODULE_OPTIONS) private readonly options: Rfc9457ModuleOptions,
+    // Nullable for hand-wired providers: the module normalizes nil options,
+    // but a custom RFC9457_MODULE_OPTIONS provider or a test override may not.
+    @Inject(RFC9457_MODULE_OPTIONS) options: Rfc9457ModuleOptions | null | undefined,
     private readonly adapterHost: HttpAdapterHost,
   ) {
     super(adapterHost.httpAdapter);
+    this.options = options ?? {};
   }
 
   catch(exception: unknown, host: ArgumentsHost): void {
@@ -43,6 +48,85 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
       throw exception;
     }
 
+    // Nest does not guard custom filters: a throw from here escapes its
+    // exception handling entirely (an unhandled rejection on Express 4, a
+    // framework 500 elsewhere). Every known failure point below is contained
+    // individually; this net catches anything else. It fails closed rather
+    // than delegating to Nest's default handler, which would render an
+    // HttpException's raw message and bypass suppress5xxDetail or a
+    // sanitizing exceptionMapper. Legitimate delegation stays outside the try
+    // so a throwing default handler is never invoked twice.
+    let handled: boolean;
+    try {
+      handled = this.handleHttp(exception, host);
+    } catch (filterError) {
+      this.logger.error(
+        'Rfc9457ExceptionFilter failed while handling an exception; sending a minimal problem response',
+        filterError instanceof Error ? filterError.stack : undefined,
+      );
+      this.sendFailClosed(exception, host);
+      return;
+    }
+    if (!handled) {
+      super.catch(exception, host);
+    }
+  }
+
+  /**
+   * Last-resort response after the filter itself failed: a fixed problem
+   * document with no detail and no extension members, so it can never
+   * disclose more than the configured response would have. Must not throw.
+   */
+  private sendFailClosed(exception: unknown, host: ArgumentsHost): void {
+    const httpAdapter = this.adapterHost.httpAdapter;
+    let response: unknown;
+    try {
+      response = host.switchToHttp().getResponse();
+      if (httpAdapter.isHeadersSent(response)) {
+        httpAdapter.end(response);
+        return;
+      }
+      const status = this.safeErrorStatus(exception);
+      const body: ProblemDetail = {
+        type: 'about:blank',
+        title: STATUS_CODES[status] || 'Unknown Error',
+        status,
+      };
+      httpAdapter.setHeader(response, 'Content-Type', PROBLEM_CONTENT_TYPE);
+      httpAdapter.reply(response, JSON.stringify(body), status);
+    } catch (sendError) {
+      this.logger.error(
+        'Rfc9457ExceptionFilter could not send the fallback problem response; ending the response',
+        sendError instanceof Error ? sendError.stack : undefined,
+      );
+      try {
+        httpAdapter.end(response);
+      } catch {
+        // Nothing left to do: the connection is already unusable.
+      }
+    }
+  }
+
+  /** The exception's own error status when it can be read safely, else 500. */
+  private safeErrorStatus(exception: unknown): number {
+    if (exception instanceof HttpException) {
+      try {
+        const status = exception.getStatus();
+        if (this.isErrorStatus(status)) {
+          return status;
+        }
+      } catch {
+        // A hostile getStatus() override: fall through to 500.
+      }
+    }
+    return 500;
+  }
+
+  /**
+   * Renders the problem response for an HTTP-context exception. Returns
+   * `false` when the exception belongs to NestJS's default handler instead.
+   */
+  private handleHttp(exception: unknown, host: ArgumentsHost): boolean {
     const isHttpException = exception instanceof HttpException;
 
     // Run exceptionMapper first, before the HttpException gate.
@@ -66,7 +150,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
         const response = ctx.getResponse();
         const { status, body } = this.factory.createFromMapped(mapped, exception, request);
         this.sendProblem(response, body, status, exception, request);
-        return;
+        return true;
       }
     }
 
@@ -79,15 +163,13 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     // Note this runs after the mapper: a mapper that deliberately claims such
     // an exception still wins.
     if (isHttpException && !this.isErrorStatus(exception.getStatus())) {
-      super.catch(exception, host);
-      return;
+      return false;
     }
 
     // Non-HttpException without a matching mapper: delegate or catch-all
     if (!isHttpException && !this.options.catchAllExceptions) {
       this.warnIfDecoratedButDelegated(exception);
-      super.catch(exception, host);
-      return;
+      return false;
     }
 
     const ctx = host.switchToHttp();
@@ -112,6 +194,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     }
 
     this.sendProblem(response, body, status, exception, request);
+    return true;
   }
 
   /** Library policy: problem documents are emitted for 400-599 only. */
@@ -259,7 +342,37 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     // adapters reset Content-Type to application/json when an object body has
     // `statusCode >= 400`, which a legitimate extension member (or a mapper
     // spreading Nest's own error response) can trigger. A string is sent as-is.
-    httpAdapter.reply(response, JSON.stringify(body), status);
+    httpAdapter.reply(response, this.serialize(body, status), status);
+  }
+
+  /**
+   * Serializes the problem body. Extension members are arbitrary runtime
+   * values, and JSON.stringify throws on a BigInt, a circular reference, or a
+   * throwing toJSON()/getter. Rather than lose the response, fall back to a
+   * document built only from the string-valued standard members, so the
+   * client still gets the status, type and correlation `instance`.
+   */
+  private serialize(body: ProblemDetail, status: number): string {
+    try {
+      return JSON.stringify(body);
+    } catch (serializationError) {
+      this.logger.error(
+        'Problem details body could not be serialized; sending a minimal problem document without extension members',
+        serializationError instanceof Error ? serializationError.stack : undefined,
+      );
+      const minimal: ProblemDetail = {
+        type: 'about:blank',
+        title: STATUS_CODES[status] || 'Unknown Error',
+        status,
+      };
+      for (const member of ['type', 'title', 'detail', 'instance'] as const) {
+        const value = body[member];
+        if (typeof value === 'string') {
+          minimal[member] = value;
+        }
+      }
+      return JSON.stringify(minimal);
+    }
   }
 
   /**
