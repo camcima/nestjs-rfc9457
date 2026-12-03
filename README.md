@@ -494,9 +494,12 @@ replaces the problem-details response.
 - An `Rfc9457ValidationException` is constructed with a non-array
   `validationErrors` (from untyped code) → a warning is logged and the
   response is sent with its status and an empty `errors` list.
-- Anything else fails inside the filter → logged, and the exception is
-  handed to NestJS's default exception handler rather than escaping the
-  filter.
+- Anything else fails inside the filter → logged, and a fixed problem
+  document (`type: "about:blank"`, status-phrase `title`, and the
+  exception's error status or 500) is sent with no `detail` and no
+  extension members. It fails closed: the exception is not handed to
+  NestJS's default handler, which would render its raw message and bypass
+  `suppress5xxDetail` or a sanitizing `exceptionMapper`.
 
 `forRootAsync()` treats a factory resolving to `undefined` or `null` as no
 options (`{}`), the same default `forRoot()` uses.

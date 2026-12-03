@@ -46,22 +46,75 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     // Nest does not guard custom filters: a throw from here escapes its
     // exception handling entirely (an unhandled rejection on Express 4, a
     // framework 500 elsewhere). Every known failure point below is contained
-    // individually; this net catches anything else and degrades to Nest's
-    // default handler. Delegation happens outside the try so a throwing
-    // default handler is never invoked twice.
+    // individually; this net catches anything else. It fails closed rather
+    // than delegating to Nest's default handler, which would render an
+    // HttpException's raw message and bypass suppress5xxDetail or a
+    // sanitizing exceptionMapper. Legitimate delegation stays outside the try
+    // so a throwing default handler is never invoked twice.
     let handled: boolean;
     try {
       handled = this.handleHttp(exception, host);
     } catch (filterError) {
       this.logger.error(
-        'Rfc9457ExceptionFilter failed while handling an exception; delegating to the default NestJS handler',
+        'Rfc9457ExceptionFilter failed while handling an exception; sending a minimal problem response',
         filterError instanceof Error ? filterError.stack : undefined,
       );
-      handled = false;
+      this.sendFailClosed(exception, host);
+      return;
     }
     if (!handled) {
       super.catch(exception, host);
     }
+  }
+
+  /**
+   * Last-resort response after the filter itself failed: a fixed problem
+   * document with no detail and no extension members, so it can never
+   * disclose more than the configured response would have. Must not throw.
+   */
+  private sendFailClosed(exception: unknown, host: ArgumentsHost): void {
+    const httpAdapter = this.adapterHost.httpAdapter;
+    let response: unknown;
+    try {
+      response = host.switchToHttp().getResponse();
+      if (httpAdapter.isHeadersSent(response)) {
+        httpAdapter.end(response);
+        return;
+      }
+      const status = this.safeErrorStatus(exception);
+      const body: ProblemDetail = {
+        type: 'about:blank',
+        title: STATUS_CODES[status] || 'Unknown Error',
+        status,
+      };
+      httpAdapter.setHeader(response, 'Content-Type', PROBLEM_CONTENT_TYPE);
+      httpAdapter.reply(response, JSON.stringify(body), status);
+    } catch (sendError) {
+      this.logger.error(
+        'Rfc9457ExceptionFilter could not send the fallback problem response; ending the response',
+        sendError instanceof Error ? sendError.stack : undefined,
+      );
+      try {
+        httpAdapter.end(response);
+      } catch {
+        // Nothing left to do: the connection is already unusable.
+      }
+    }
+  }
+
+  /** The exception's own error status when it can be read safely, else 500. */
+  private safeErrorStatus(exception: unknown): number {
+    if (exception instanceof HttpException) {
+      try {
+        const status = exception.getStatus();
+        if (this.isErrorStatus(status)) {
+          return status;
+        }
+      } catch {
+        // A hostile getStatus() override: fall through to 500.
+      }
+    }
+    return 500;
   }
 
   /**
