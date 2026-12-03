@@ -60,6 +60,18 @@ export class AppController {
     });
   }
 
+  // A BigInt (e.g. a Prisma bigint column) cannot be JSON-serialized.
+  @Get('bigint-extension')
+  bigintExtension(): never {
+    throw new ProblemDetailException({
+      type: 'https://api.example.com/problems/insufficient-funds',
+      title: 'Insufficient Funds',
+      status: 402,
+      detail: 'Your balance is too low to cover this transfer.',
+      balance: 30n,
+    });
+  }
+
   @Get('rate-limited')
   rateLimited(): never {
     throw new ProblemDetailException(
