@@ -1115,3 +1115,94 @@ describe('filter failure containment', () => {
     expect(superCatchSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('fallback documents: edge cases', () => {
+  let loggerErrorSpy: MockInstance;
+
+  beforeEach(() => {
+    loggerErrorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    loggerErrorSpy.mockRestore();
+  });
+
+  const throwingString = {
+    toJSON() {
+      throw 'a string, not an Error';
+    },
+  };
+
+  it('titles a minimal serialization fallback "Unknown Error" for a phrase-less status', () => {
+    const mocks = createMocks();
+    mocks.filter.catch(
+      new ProblemDetailException({ status: 599, title: 42 as unknown as string, big: 1n }),
+      mocks.mockHost,
+    );
+    expect(JSON.parse(mocks.rawReply.mock.calls[0][1] as string)).toEqual({
+      type: 'about:blank',
+      title: 'Unknown Error',
+      status: 599,
+    });
+  });
+
+  it('logs a non-Error serialization failure with an undefined trace slot', () => {
+    const mocks = createMocks();
+    mocks.filter.catch(
+      new ProblemDetailException({ status: 400, hostile: throwingString }),
+      mocks.mockHost,
+    );
+    expect(loggerErrorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('could not be serialized'),
+      undefined,
+    );
+    expect(mocks.rawReply).toHaveBeenCalledWith(mocks.mockResponse, expect.any(String), 400);
+  });
+
+  describe('fail-closed path', () => {
+    let createSpy: MockInstance;
+
+    beforeEach(() => {
+      createSpy = vi.spyOn(ProblemDetailsFactory.prototype, 'create').mockImplementation(() => {
+        throw new Error('factory bug');
+      });
+    });
+
+    afterEach(() => {
+      createSpy.mockRestore();
+    });
+
+    it('titles the document "Unknown Error" for a phrase-less status', () => {
+      const mocks = createMocks();
+      mocks.filter.catch(new HttpException('x', 599), mocks.mockHost);
+      expect(JSON.parse(mocks.rawReply.mock.calls[0][1] as string)).toEqual({
+        type: 'about:blank',
+        title: 'Unknown Error',
+        status: 599,
+      });
+    });
+
+    it('logs a non-Error write failure with an undefined trace slot', () => {
+      const mocks = createMocks();
+      mocks.rawReply.mockImplementation(() => {
+        throw 'a string, not an Error';
+      });
+      mocks.filter.catch(new NotFoundException('gone'), mocks.mockHost);
+      expect(loggerErrorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('could not send the fallback problem response'),
+        undefined,
+      );
+    });
+
+    it('does not throw when ending the response also fails', () => {
+      const mocks = createMocks();
+      mocks.rawReply.mockImplementation(() => {
+        throw new Error('socket destroyed');
+      });
+      mocks.mockHttpAdapter.end.mockImplementation(() => {
+        throw new Error('already destroyed');
+      });
+      expect(() => mocks.filter.catch(new NotFoundException('gone'), mocks.mockHost)).not.toThrow();
+    });
+  });
+});
