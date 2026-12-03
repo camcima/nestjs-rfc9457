@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_103fed79562bfd::t_efe8f778512639 16-33
+package.json
+  s_103fed79562bfd::t_4dbe611e6f78a1 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "291614a491befab257f710036ca62d89246ca6d3",
+  "prompts": {},
+  "sessions": {
+    "s_103fed79562bfd": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e1212ede-5a6e-4f5a-b094-a745385c2d46",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carlos Cima <camcima@users.noreply.github.com>"
+    }
+  }
+}
