@@ -13,6 +13,24 @@ commitlint) when a release is cut, so contributors no longer add entries by hand
 The generator only prepends the new section, so the hand-written entries below
 are preserved.
 
+## [0.8.0](https://github.com/camcima/nestjs-rfc9457/compare/v0.7.0...v0.8.0) (2026-12-03)
+
+### ⚠ BREAKING CHANGES
+
+* Node.js 20 is no longer supported; the minimum is now Node.js 22.
+* validationErrors entries produced by
+  createRfc9457ValidationPipeExceptionFactory no longer carry `target` or
+  `value`. Use a custom exceptionFactory that constructs
+  Rfc9457ValidationException directly if you need them.
+
+### Features
+
+* drop Node.js 20 support ([#171](https://github.com/camcima/nestjs-rfc9457/issues/171)) ([1c9b4d7](https://github.com/camcima/nestjs-rfc9457/commit/1c9b4d7731eb9c1b911b44b3cfcfc138bd1fe36d))
+
+### Bug Fixes
+
+* keep the error path total and strip request data from validation errors ([#180](https://github.com/camcima/nestjs-rfc9457/issues/180)) ([e8a4198](https://github.com/camcima/nestjs-rfc9457/commit/e8a41980df845ff44cb5bf289503cfae62529622))
+
 ## [0.7.0](https://github.com/camcima/nestjs-rfc9457/compare/v0.6.0...v0.7.0) (2026-09-27)
 
 ### Features
