@@ -486,6 +486,23 @@ replaces the problem-details response.
 - A header entry is invalid (from `responseHeaders` or a
   `ProblemDetailException`) → that entry is dropped and logged by name, never
   by value; the remaining headers and the problem response are sent.
+- The problem body cannot be serialized (a `BigInt`, a circular reference,
+  or a throwing `toJSON()`/getter in an extension member or mapper result)
+  → logged; a minimal problem document is sent at the same status, keeping
+  only the string-valued standard members (`type`, `title`, `detail`,
+  `instance`) and dropping every extension member.
+- An `Rfc9457ValidationException` is constructed with a non-array
+  `validationErrors` (from untyped code) → a warning is logged and the
+  response is sent with its status and an empty `errors` list.
+- Anything else fails inside the filter → logged, and a fixed problem
+  document (`type: "about:blank"`, status-phrase `title`, and the
+  exception's error status or 500) is sent with no `detail` and no
+  extension members. It fails closed: the exception is not handed to
+  NestJS's default handler, which would render its raw message and bypass
+  `suppress5xxDetail` or a sanitizing `exceptionMapper`.
+
+`forRootAsync()` treats a factory resolving to `undefined` or `null` as no
+options (`{}`), the same default `forRoot()` uses.
 
 Callback errors are never included in the response body.
 
@@ -808,6 +825,10 @@ app.useGlobalPipes(
 ```
 
 `createRfc9457ValidationPipeExceptionFactory` throws a `RangeError` if `status` is outside the 400–599 error range.
+
+**Request data is stripped.** `class-validator` copies the whole request DTO (`target`) and the rejected value (`value`) onto every `ValidationError`. Like Nest's default exception factory, this factory removes both, recursively through `children`, before creating the exception, so a rejected password cannot reach your logs or error tracker through `exception.validationErrors`. Each entry keeps its other members (`property`, `constraints`, `children`, `contexts`) and stays a `ValidationError` instance. If you need the raw errors, write your own `exceptionFactory` that constructs the exception directly: `new Rfc9457ValidationException(errors, status)` keeps whatever it is given.
+
+> **Behavior change (vs 0.7.x and earlier):** `validationErrors` entries produced by `createRfc9457ValidationPipeExceptionFactory` no longer carry `target` or `value`. The problem-details response is unchanged.
 
 > **Breaking change (vs earlier releases (<=0.4.x)):** `Rfc9457ValidationException` now extends `HttpException` rather than `BadRequestException`, so its status is configurable. Code that narrows on `instanceof BadRequestException` no longer matches; narrow on `Rfc9457ValidationException` (or `HttpException`) instead.
 

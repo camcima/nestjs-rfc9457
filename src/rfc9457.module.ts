@@ -9,6 +9,22 @@ import {
   Rfc9457OptionsFactory,
 } from './rfc9457.interfaces';
 
+/**
+ * Nest injects a factory's result verbatim, so a factory resolving to
+ * `undefined`/`null` (e.g. `config.get('rfc9457')!` with the key absent) would
+ * otherwise reach the filter and break every error response at the first
+ * option read. Treat it as "no options", like `forRoot()` does.
+ */
+function normalizeOptions(options: Rfc9457ModuleOptions | null | undefined): Rfc9457ModuleOptions {
+  return options ?? {};
+}
+
+async function createOptionsFromFactory(
+  factory: Rfc9457OptionsFactory,
+): Promise<Rfc9457ModuleOptions> {
+  return normalizeOptions(await factory.createRfc9457Options());
+}
+
 @Module({})
 export class Rfc9457Module {
   static forRoot(options: Rfc9457ModuleOptions = {}): DynamicModule {
@@ -18,7 +34,7 @@ export class Rfc9457Module {
       providers: [
         {
           provide: RFC9457_MODULE_OPTIONS,
-          useValue: options,
+          useValue: options ?? {},
         },
         ProblemDetailsFactory,
         Rfc9457ExceptionFilter,
@@ -51,11 +67,12 @@ export class Rfc9457Module {
   }
 
   private static createAsyncProviders(options: Rfc9457AsyncModuleOptions): Provider[] {
-    if (options.useFactory) {
+    const { useFactory } = options;
+    if (useFactory) {
       return [
         {
           provide: RFC9457_MODULE_OPTIONS,
-          useFactory: options.useFactory,
+          useFactory: async (...args: unknown[]) => normalizeOptions(await useFactory(...args)),
           inject: options.inject || [],
         },
       ];
@@ -68,7 +85,7 @@ export class Rfc9457Module {
         },
         {
           provide: RFC9457_MODULE_OPTIONS,
-          useFactory: (factory: Rfc9457OptionsFactory) => factory.createRfc9457Options(),
+          useFactory: createOptionsFromFactory,
           inject: [options.useClass],
         },
       ];
@@ -77,7 +94,7 @@ export class Rfc9457Module {
       return [
         {
           provide: RFC9457_MODULE_OPTIONS,
-          useFactory: (factory: Rfc9457OptionsFactory) => factory.createRfc9457Options(),
+          useFactory: createOptionsFromFactory,
           inject: [options.useExisting],
         },
       ];

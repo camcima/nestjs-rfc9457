@@ -1,5 +1,6 @@
-import { BadRequestException, HttpException } from '@nestjs/common';
-import { ValidationError } from 'class-validator';
+import { BadRequestException, HttpException, ValidationPipe } from '@nestjs/common';
+import { Type } from 'class-transformer';
+import { IsEmail, MinLength, ValidateNested, ValidationError } from 'class-validator';
 import { Rfc9457ValidationException } from '../../src/validation/rfc9457-validation.exception';
 import { createRfc9457ValidationPipeExceptionFactory } from '../../src/validation/rfc9457-validation-pipe-exception.factory';
 import { ProblemDetailsFactory } from '../../src/problem-details.factory';
@@ -123,5 +124,128 @@ describe('configurable Tier 2 status', () => {
     expect(() => createRfc9457ValidationPipeExceptionFactory({ status: 400.5 })).toThrow(
       RangeError,
     );
+  });
+});
+
+// class-validator copies the whole request DTO onto every error (`target`)
+// and the rejected value onto its entry (`value`) unless the app opts out.
+// Nest's default exceptionFactory discards both; ours must not widen that,
+// because the exception is a long-lived object that loggers and error
+// trackers serialize by walking its own enumerable properties.
+describe('pipe exception factory strips request data', () => {
+  class AddressDto {
+    @MinLength(5)
+    zip!: string;
+
+    @MinLength(1)
+    securityAnswer!: string;
+  }
+
+  class RegisterDto {
+    @IsEmail()
+    email!: string;
+
+    @MinLength(12)
+    password!: string;
+
+    @ValidateNested()
+    @Type(() => AddressDto)
+    address!: AddressDto;
+  }
+
+  const payload = {
+    email: 'not-an-email',
+    password: 'hunter2',
+    address: { zip: '12', securityAnswer: 'fluffy' },
+  };
+
+  async function validateThroughPipe(): Promise<Rfc9457ValidationException> {
+    const pipe = new ValidationPipe({
+      exceptionFactory: createRfc9457ValidationPipeExceptionFactory(),
+    });
+    try {
+      await pipe.transform(payload, { type: 'body', metatype: RegisterDto });
+    } catch (error) {
+      return error as Rfc9457ValidationException;
+    }
+    throw new Error('expected validation to fail');
+  }
+
+  function collect(errors: unknown[]): ValidationError[] {
+    return (errors as ValidationError[]).flatMap((e) => [e, ...collect(e.children ?? [])]);
+  }
+
+  it('removes target and value from every entry, including nested children', async () => {
+    const exception = await validateThroughPipe();
+    const entries = collect(exception.validationErrors);
+    expect(entries.length).toBeGreaterThan(3);
+    for (const entry of entries) {
+      expect(entry).not.toHaveProperty('target');
+      expect(entry).not.toHaveProperty('value');
+    }
+  });
+
+  it('leaves no request value reachable from the exception', async () => {
+    const exception = await validateThroughPipe();
+    const serialized = JSON.stringify(exception.validationErrors);
+    expect(serialized).not.toContain('hunter2');
+    expect(serialized).not.toContain('fluffy');
+    expect(serialized).not.toContain('not-an-email');
+  });
+
+  it('keeps entries as ValidationError instances with their constraints', async () => {
+    const exception = await validateThroughPipe();
+    const [email] = exception.validationErrors as ValidationError[];
+    expect(email).toBeInstanceOf(ValidationError);
+    expect(email.property).toBe('email');
+    expect(email.constraints).toEqual({ isEmail: 'email must be an email' });
+  });
+
+  it('renders the same problem body as before', async () => {
+    const exception = await validateThroughPipe();
+    const { body } = new ProblemDetailsFactory().create(exception, {
+      url: '/register',
+      method: 'POST',
+    });
+    expect(body.errors).toEqual([
+      { property: 'email', constraints: { isEmail: 'email must be an email' } },
+      {
+        property: 'password',
+        constraints: { minLength: 'password must be longer than or equal to 12 characters' },
+      },
+      {
+        property: 'address',
+        children: [
+          {
+            property: 'zip',
+            constraints: { minLength: 'zip must be longer than or equal to 5 characters' },
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('tolerates entries that are not objects', () => {
+    const factory = createRfc9457ValidationPipeExceptionFactory();
+    const result = factory([null, 'oops', 42]);
+    expect(result.validationErrors).toEqual([null, 'oops', 42]);
+  });
+
+  it('survives a cycle through children', () => {
+    const a = Object.assign(new ValidationError(), { property: 'a', value: 'secret' });
+    a.children = [a];
+    const result = createRfc9457ValidationPipeExceptionFactory()([a]);
+    expect(result.validationErrors[0]).not.toHaveProperty('value');
+  });
+
+  it('does not strip on direct construction (the escape hatch for raw errors)', () => {
+    const entry = Object.assign(new ValidationError(), {
+      property: 'password',
+      value: 'hunter2',
+      target: { password: 'hunter2' },
+    });
+    const exception = new Rfc9457ValidationException([entry]);
+    expect(exception.validationErrors[0]).toHaveProperty('value', 'hunter2');
+    expect(exception.validationErrors[0]).toHaveProperty('target');
   });
 });

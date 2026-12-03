@@ -585,6 +585,31 @@ describe('ProblemDetailsFactory', () => {
       ]);
     });
 
+    // `unknown[]` is compile-time only: untyped code (an ajv/joi adapter, a
+    // `catch (e: any)` rethrow) can hand the constructor anything. The intended
+    // 400 must survive rather than a TypeError escaping the filter.
+    it.each([
+      ['undefined', undefined],
+      ['null', null],
+      ['a plain object', { property: 'email' }],
+      ['a string', 'email is invalid'],
+    ])('keeps the Tier 2 status when validationErrors is %s', (_label, value) => {
+      const warnSpy = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      try {
+        const factory = createFactory();
+        const exception = new Rfc9457ValidationException(value as unknown as unknown[], 422);
+        const { status, body } = factory.create(exception, mockRequest);
+        expect(status).toBe(422);
+        expect(body.detail).toBe('Request validation failed');
+        expect(body.errors).toEqual([]);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining('validationErrors is not an array'),
+        );
+      } finally {
+        warnSpy.mockRestore();
+      }
+    });
+
     it('preserves nested children arrays in Tier 2 (not flattened to dotted paths)', () => {
       const factory = createFactory();
       const childError = Object.assign(new ValidationError(), {
