@@ -16,9 +16,14 @@ import { toSlug } from './utils/slug';
 export class ProblemDetailsFactory {
   private readonly logger = new Logger(ProblemDetailsFactory.name);
 
+  private readonly options: Rfc9457ModuleOptions;
+
   constructor(
-    @Inject(RFC9457_MODULE_OPTIONS) private readonly options: Rfc9457ModuleOptions = {},
-  ) {}
+    // Nullable for hand-wired providers; see Rfc9457ExceptionFilter.
+    @Inject(RFC9457_MODULE_OPTIONS) options?: Rfc9457ModuleOptions | null,
+  ) {
+    this.options = options ?? {};
+  }
 
   /** @internal Used by Rfc9457ExceptionFilter — not part of the public API. */
   createFromMapped(

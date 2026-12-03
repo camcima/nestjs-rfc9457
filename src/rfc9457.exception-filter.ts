@@ -21,12 +21,17 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
    */
   private readonly warnedDecoratedClasses = new WeakSet<object>();
 
+  private readonly options: Rfc9457ModuleOptions;
+
   constructor(
     private readonly factory: ProblemDetailsFactory,
-    @Inject(RFC9457_MODULE_OPTIONS) private readonly options: Rfc9457ModuleOptions,
+    // Nullable for hand-wired providers: the module normalizes nil options,
+    // but a custom RFC9457_MODULE_OPTIONS provider or a test override may not.
+    @Inject(RFC9457_MODULE_OPTIONS) options: Rfc9457ModuleOptions | null | undefined,
     private readonly adapterHost: HttpAdapterHost,
   ) {
     super(adapterHost.httpAdapter);
+    this.options = options ?? {};
   }
 
   catch(exception: unknown, host: ArgumentsHost): void {

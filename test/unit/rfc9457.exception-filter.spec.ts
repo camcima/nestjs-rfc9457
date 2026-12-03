@@ -1206,3 +1206,56 @@ describe('fallback documents: edge cases', () => {
     });
   });
 });
+
+// The module normalizes nil options, but the filter and factory can also be
+// wired by hand (a custom RFC9457_MODULE_OPTIONS provider, a test override).
+// A nil value must behave like `{}`, not trip every error onto the fallback.
+describe('nil options', () => {
+  function createWithOptions(options: unknown) {
+    const reply = vi.fn();
+    const adapterHost = {
+      httpAdapter: { setHeader: vi.fn(), reply, isHeadersSent: () => false, end: vi.fn() },
+    } as unknown as HttpAdapterHost;
+    const factory = new ProblemDetailsFactory(options as Rfc9457ModuleOptions);
+    const filter = new Rfc9457ExceptionFilter(
+      factory,
+      options as Rfc9457ModuleOptions,
+      adapterHost,
+    );
+    const mockHost = {
+      getType: () => 'http',
+      switchToHttp: () => ({
+        getRequest: () => ({ url: '/test', method: 'GET' }),
+        getResponse: () => ({}),
+      }),
+    } as unknown as ArgumentsHost;
+    return { filter, factory, mockHost, reply };
+  }
+
+  it.each([undefined, null])('filter renders the normal problem with %s options', (nil) => {
+    const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const { filter, mockHost, reply } = createWithOptions(nil);
+      filter.catch(new NotFoundException('Not here'), mockHost);
+      expect(JSON.parse(reply.mock.calls[0][1] as string)).toEqual({
+        type: 'about:blank',
+        title: 'Not Found',
+        status: 404,
+        detail: 'Not here',
+      });
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it.each([undefined, null])('factory resolves exceptions with %s options', (nil) => {
+    const { factory } = createWithOptions(nil);
+    const { status, body } = factory.create(new NotFoundException('Not here'), {
+      url: '/test',
+      method: 'GET',
+    });
+    expect(status).toBe(404);
+    expect(body.detail).toBe('Not here');
+  });
+});

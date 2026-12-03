@@ -203,7 +203,10 @@ describe('pipe exception factory strips request data', () => {
 
   it('renders the same problem body as before', async () => {
     const exception = await validateThroughPipe();
-    const { body } = new ProblemDetailsFactory().create(exception, { url: '/register' });
+    const { body } = new ProblemDetailsFactory().create(exception, {
+      url: '/register',
+      method: 'POST',
+    });
     expect(body.errors).toEqual([
       { property: 'email', constraints: { isEmail: 'email must be an email' } },
       {
