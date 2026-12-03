@@ -1,0 +1,19 @@
+test/unit/rfc9457.exception-filter.spec.ts
+  s_8ad8d6f46b8e24::t_1e329506d0b614 1118-1208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c301d8570d3621d8783d083676172b6bc35d1c9f",
+  "prompts": {},
+  "sessions": {
+    "s_8ad8d6f46b8e24": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "06ab840f-f072-4409-84fd-afe8a04563fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carlos Cima <camcima@users.noreply.github.com>"
+    }
+  }
+}
