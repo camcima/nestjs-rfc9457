@@ -334,11 +334,21 @@ export class ProblemDetailsFactory {
     if (exception instanceof Rfc9457ValidationException) {
       const status = exception.getStatus();
       const path = new WeakSet<object>();
+      // `unknown[]` is compile-time only; untyped callers can construct the
+      // exception with anything. Keep the response (and its status) intact
+      // and surface the mistake in the log instead of throwing mid-filter.
+      let validationErrors: unknown[] = exception.validationErrors;
+      if (!Array.isArray(validationErrors)) {
+        this.logger.warn(
+          `Rfc9457ValidationException.validationErrors is not an array (got ${validationErrors === null ? 'null' : typeof validationErrors}); rendering an empty errors list`,
+        );
+        validationErrors = [];
+      }
       return {
         status,
         title: http.STATUS_CODES[status] || 'Unknown Error',
         detail: 'Request validation failed',
-        errors: exception.validationErrors
+        errors: validationErrors
           .map((err) => this.flattenValidationError(err, path))
           .filter((err): err is Record<string, unknown> => err !== null),
       };

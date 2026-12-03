@@ -1,5 +1,5 @@
 import { ArgumentsHost, Catch, HttpException, Inject, Logger } from '@nestjs/common';
-import { validateHeaderName, validateHeaderValue } from 'node:http';
+import { STATUS_CODES, validateHeaderName, validateHeaderValue } from 'node:http';
 import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
 import { ProblemDetailsFactory } from './problem-details.factory';
 import {
@@ -43,6 +43,32 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
       throw exception;
     }
 
+    // Nest does not guard custom filters: a throw from here escapes its
+    // exception handling entirely (an unhandled rejection on Express 4, a
+    // framework 500 elsewhere). Every known failure point below is contained
+    // individually; this net catches anything else and degrades to Nest's
+    // default handler. Delegation happens outside the try so a throwing
+    // default handler is never invoked twice.
+    let handled: boolean;
+    try {
+      handled = this.handleHttp(exception, host);
+    } catch (filterError) {
+      this.logger.error(
+        'Rfc9457ExceptionFilter failed while handling an exception; delegating to the default NestJS handler',
+        filterError instanceof Error ? filterError.stack : undefined,
+      );
+      handled = false;
+    }
+    if (!handled) {
+      super.catch(exception, host);
+    }
+  }
+
+  /**
+   * Renders the problem response for an HTTP-context exception. Returns
+   * `false` when the exception belongs to NestJS's default handler instead.
+   */
+  private handleHttp(exception: unknown, host: ArgumentsHost): boolean {
     const isHttpException = exception instanceof HttpException;
 
     // Run exceptionMapper first, before the HttpException gate.
@@ -66,7 +92,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
         const response = ctx.getResponse();
         const { status, body } = this.factory.createFromMapped(mapped, exception, request);
         this.sendProblem(response, body, status, exception, request);
-        return;
+        return true;
       }
     }
 
@@ -79,15 +105,13 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     // Note this runs after the mapper: a mapper that deliberately claims such
     // an exception still wins.
     if (isHttpException && !this.isErrorStatus(exception.getStatus())) {
-      super.catch(exception, host);
-      return;
+      return false;
     }
 
     // Non-HttpException without a matching mapper: delegate or catch-all
     if (!isHttpException && !this.options.catchAllExceptions) {
       this.warnIfDecoratedButDelegated(exception);
-      super.catch(exception, host);
-      return;
+      return false;
     }
 
     const ctx = host.switchToHttp();
@@ -112,6 +136,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     }
 
     this.sendProblem(response, body, status, exception, request);
+    return true;
   }
 
   /** Library policy: problem documents are emitted for 400-599 only. */
@@ -259,7 +284,37 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     // adapters reset Content-Type to application/json when an object body has
     // `statusCode >= 400`, which a legitimate extension member (or a mapper
     // spreading Nest's own error response) can trigger. A string is sent as-is.
-    httpAdapter.reply(response, JSON.stringify(body), status);
+    httpAdapter.reply(response, this.serialize(body, status), status);
+  }
+
+  /**
+   * Serializes the problem body. Extension members are arbitrary runtime
+   * values, and JSON.stringify throws on a BigInt, a circular reference, or a
+   * throwing toJSON()/getter. Rather than lose the response, fall back to a
+   * document built only from the string-valued standard members, so the
+   * client still gets the status, type and correlation `instance`.
+   */
+  private serialize(body: ProblemDetail, status: number): string {
+    try {
+      return JSON.stringify(body);
+    } catch (serializationError) {
+      this.logger.error(
+        'Problem details body could not be serialized; sending a minimal problem document without extension members',
+        serializationError instanceof Error ? serializationError.stack : undefined,
+      );
+      const minimal: ProblemDetail = {
+        type: 'about:blank',
+        title: STATUS_CODES[status] || 'Unknown Error',
+        status,
+      };
+      for (const member of ['type', 'title', 'detail', 'instance'] as const) {
+        const value = body[member];
+        if (typeof value === 'string') {
+          minimal[member] = value;
+        }
+      }
+      return JSON.stringify(minimal);
+    }
   }
 
   /**

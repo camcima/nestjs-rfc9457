@@ -1,5 +1,5 @@
 import { Test } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, Logger } from '@nestjs/common';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import request from 'supertest';
 import {
@@ -55,6 +55,25 @@ describe('Fastify E2E', () => {
         balance: 30,
         cost: 50,
       });
+    });
+
+    it('degrades an unserializable extension member to a minimal problem', async () => {
+      const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      try {
+        const { body, headers } = await request(app.getHttpServer())
+          .get('/test/bigint-extension')
+          .expect(402);
+
+        expect(headers['content-type']).toMatch(/^application\/problem\+json/);
+        expect(body).toEqual({
+          type: 'https://api.example.com/problems/insufficient-funds',
+          title: 'Insufficient Funds',
+          status: 402,
+          detail: 'Your balance is too low to cover this transfer.',
+        });
+      } finally {
+        errorSpy.mockRestore();
+      }
     });
 
     it('sends headers carried by a ProblemDetailException', async () => {

@@ -486,6 +486,20 @@ replaces the problem-details response.
 - A header entry is invalid (from `responseHeaders` or a
   `ProblemDetailException`) → that entry is dropped and logged by name, never
   by value; the remaining headers and the problem response are sent.
+- The problem body cannot be serialized (a `BigInt`, a circular reference,
+  or a throwing `toJSON()`/getter in an extension member or mapper result)
+  → logged; a minimal problem document is sent at the same status, keeping
+  only the string-valued standard members (`type`, `title`, `detail`,
+  `instance`) and dropping every extension member.
+- An `Rfc9457ValidationException` is constructed with a non-array
+  `validationErrors` (from untyped code) → a warning is logged and the
+  response is sent with its status and an empty `errors` list.
+- Anything else fails inside the filter → logged, and the exception is
+  handed to NestJS's default exception handler rather than escaping the
+  filter.
+
+`forRootAsync()` treats a factory resolving to `undefined` or `null` as no
+options (`{}`), the same default `forRoot()` uses.
 
 Callback errors are never included in the response body.
 

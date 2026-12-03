@@ -1,5 +1,5 @@
 import { ArgumentsHost, HttpException, Logger, NotFoundException } from '@nestjs/common';
-import { HttpAdapterHost } from '@nestjs/core';
+import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
 import { Rfc9457ExceptionFilter } from '../../src/rfc9457.exception-filter';
 import { ProblemDetailsFactory } from '../../src/problem-details.factory';
 import { Rfc9457ModuleOptions } from '../../src/rfc9457.interfaces';
@@ -856,5 +856,212 @@ describe('committed response guard', () => {
         loggerErrorSpy.mockRestore();
       }
     });
+  });
+});
+
+// JSON.stringify throws on BigInt, cycles, and throwing toJSON()/getters. Each
+// is reachable through documented APIs (extension members, exceptionMapper,
+// onUnhandled), and a throw from the filter escapes Nest's exception handling
+// entirely, so serialization must degrade to a minimal document instead.
+describe('serialization containment', () => {
+  let loggerErrorSpy: MockInstance;
+
+  beforeEach(() => {
+    loggerErrorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    loggerErrorSpy.mockRestore();
+  });
+
+  function expectMinimalProblem(
+    mocks: ReturnType<typeof createMocks>,
+    expected: Record<string, unknown>,
+  ) {
+    const { rawReply, mockHttpAdapter, mockResponse } = mocks;
+    expect(rawReply).toHaveBeenCalledTimes(1);
+    expect(rawReply).toHaveBeenCalledWith(mockResponse, expect.any(String), expected.status);
+    expect(JSON.parse(rawReply.mock.calls[0][1] as string)).toEqual(expected);
+    expect(mockHttpAdapter.setHeader).toHaveBeenCalledWith(
+      mockResponse,
+      'Content-Type',
+      'application/problem+json',
+    );
+    expect(loggerErrorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('could not be serialized'),
+      expect.any(String),
+    );
+  }
+
+  it('sends a minimal problem when an extension member is a BigInt', () => {
+    const mocks = createMocks();
+    expect(() =>
+      mocks.filter.catch(new ProblemDetailException({ status: 402, balance: 10n }), mocks.mockHost),
+    ).not.toThrow();
+    expectMinimalProblem(mocks, { type: 'about:blank', title: 'Payment Required', status: 402 });
+  });
+
+  it('keeps the string-valued standard members in the minimal problem', () => {
+    const mocks = createMocks();
+    mocks.filter.catch(
+      new ProblemDetailException({
+        status: 409,
+        type: 'https://example.com/problems/conflict',
+        title: 'Version Conflict',
+        detail: 'Stale ETag',
+        instance: '/orders/42',
+        version: 7n,
+      }),
+      mocks.mockHost,
+    );
+    expectMinimalProblem(mocks, {
+      type: 'https://example.com/problems/conflict',
+      title: 'Version Conflict',
+      status: 409,
+      detail: 'Stale ETag',
+      instance: '/orders/42',
+    });
+  });
+
+  it('sends a minimal problem when an exceptionMapper result is circular', () => {
+    const upstream: Record<string, unknown> = { name: 'AxiosError' };
+    upstream.self = upstream;
+    const mocks = createMocks({
+      exceptionMapper: () => ({ status: 502, detail: 'upstream failed', upstream }),
+    });
+    mocks.filter.catch(new Error('boom'), mocks.mockHost);
+    expectMinimalProblem(mocks, {
+      type: 'about:blank',
+      title: 'Bad Gateway',
+      status: 502,
+      detail: 'upstream failed',
+    });
+  });
+
+  it('sends a minimal problem when an extension member has a throwing toJSON()', () => {
+    const mocks = createMocks();
+    const hostile = {
+      toJSON() {
+        throw new Error('cannot serialize');
+      },
+    };
+    mocks.filter.catch(new ProblemDetailException({ status: 400, hostile }), mocks.mockHost);
+    expectMinimalProblem(mocks, { type: 'about:blank', title: 'Bad Request', status: 400 });
+  });
+
+  it('sends a minimal problem when onUnhandled inserts an unserializable value', () => {
+    const mocks = createMocks({
+      catchAllExceptions: true,
+      onUnhandled: (_exception, _request, problem) => {
+        (problem as Record<string, unknown>).requestBytes = 1024n;
+      },
+    });
+    mocks.filter.catch(new Error('db down'), mocks.mockHost);
+    expectMinimalProblem(mocks, {
+      type: 'about:blank',
+      title: 'Internal Server Error',
+      status: 500,
+    });
+  });
+});
+
+// Defence in depth: whatever else fails inside the filter (a hostile
+// getStatus() override, a broken factory, an adapter throwing while setting a
+// header) must degrade to Nest's default handler rather than escape it.
+describe('filter failure containment', () => {
+  let loggerErrorSpy: MockInstance;
+  let superCatchSpy: MockInstance;
+
+  beforeEach(() => {
+    loggerErrorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    superCatchSpy = vi
+      .spyOn(BaseExceptionFilter.prototype, 'catch')
+      .mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    loggerErrorSpy.mockRestore();
+    superCatchSpy.mockRestore();
+  });
+
+  it('delegates to the default handler when building the problem throws', () => {
+    const createSpy = vi.spyOn(ProblemDetailsFactory.prototype, 'create').mockImplementation(() => {
+      throw new Error('factory bug');
+    });
+    try {
+      const { filter, mockHost, mockHttpAdapter } = createMocks();
+      const exception = new NotFoundException('gone');
+      expect(() => filter.catch(exception, mockHost)).not.toThrow();
+      expect(superCatchSpy).toHaveBeenCalledTimes(1);
+      expect(superCatchSpy).toHaveBeenCalledWith(exception, mockHost);
+      expect(mockHttpAdapter.reply).not.toHaveBeenCalled();
+      expect(loggerErrorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('failed while handling an exception'),
+        expect.stringContaining('factory bug'),
+      );
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it('delegates to the default handler when the mapped path throws', () => {
+    const { filter, mockHost } = createMocks({
+      exceptionMapper: () => ({ status: 503 }),
+    });
+    const exception = new Error('boom');
+    const fromMappedSpy = vi
+      .spyOn(ProblemDetailsFactory.prototype, 'createFromMapped')
+      .mockImplementation(() => {
+        throw new Error('normalize bug');
+      });
+    try {
+      expect(() => filter.catch(exception, mockHost)).not.toThrow();
+      expect(superCatchSpy).toHaveBeenCalledTimes(1);
+      expect(superCatchSpy).toHaveBeenCalledWith(exception, mockHost);
+    } finally {
+      fromMappedSpy.mockRestore();
+    }
+  });
+
+  it('delegates to the default handler when getStatus() throws', () => {
+    class HostileException extends HttpException {
+      override getStatus(): number {
+        throw new Error('hostile getStatus');
+      }
+    }
+    const { filter, mockHost } = createMocks();
+    const exception = new HostileException('x', 400);
+    expect(() => filter.catch(exception, mockHost)).not.toThrow();
+    expect(superCatchSpy).toHaveBeenCalledTimes(1);
+    expect(superCatchSpy).toHaveBeenCalledWith(exception, mockHost);
+  });
+
+  it('logs a non-Error filter failure with an undefined trace slot', () => {
+    const createSpy = vi.spyOn(ProblemDetailsFactory.prototype, 'create').mockImplementation(() => {
+      throw 'a string, not an Error';
+    });
+    try {
+      const { filter, mockHost } = createMocks();
+      filter.catch(new NotFoundException('gone'), mockHost);
+      expect(loggerErrorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('failed while handling an exception'),
+        undefined,
+      );
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  // Guard against double delegation: the filter's own super.catch() calls must
+  // not be re-run by the containment net if Nest's handler itself throws.
+  it('does not invoke the default handler twice when it throws on delegation', () => {
+    superCatchSpy.mockImplementation(() => {
+      throw new Error('default handler failed');
+    });
+    const { filter, mockHost } = createMocks({ catchAllExceptions: false });
+    expect(() => filter.catch(new TypeError('unexpected'), mockHost)).toThrow(
+      'default handler failed',
+    );
+    expect(superCatchSpy).toHaveBeenCalledTimes(1);
   });
 });
