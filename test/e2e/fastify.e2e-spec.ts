@@ -166,6 +166,24 @@ describe('Fastify E2E', () => {
 
       expect(body.instance).toBe('/test/not-found');
     });
+
+    it('drops the query string from an unmatched-route detail', async () => {
+      const { body } = await request(app.getHttpServer())
+        .get('/reset-password?token=SECRET123')
+        .expect(404);
+
+      expect(body.detail).toBe('Cannot GET /reset-password');
+      expect(body.instance).toBe('/reset-password');
+      expect(JSON.stringify(body)).not.toContain('SECRET123');
+    });
+
+    it('keeps a network-path request target on the same origin in instance', async () => {
+      const { body } = await request(app.getHttpServer())
+        .get('//attacker.example/users/999')
+        .expect(404);
+
+      expect(body.instance).toBe('/attacker.example/users/999');
+    });
   });
 
   describe('configured with catchAllExceptions', () => {
