@@ -53,10 +53,13 @@ export class ProblemDetailException extends HttpException {
   readonly headers?: Record<string, string>;
 
   constructor(problem: ProblemDetailWithStatus, options?: ProblemDetailExceptionOptions) {
-    super(problem, ProblemDetailException.validateStatus(problem?.status));
-    // Defensive copy: the caller keeps no handle on the object the factory
-    // reads, so a mutation after the throw cannot alter the response.
-    this.problem = { ...problem };
+    // Defensive snapshot, shared by both readers (`problem` and getResponse()),
+    // so reassigning a top-level member after the throw cannot alter the
+    // response. It is shallow: nested values (an extension member holding an
+    // object) are still the caller's, and mutating them is the caller's call.
+    const snapshot = { ...problem };
+    super(snapshot, ProblemDetailException.validateStatus(problem?.status));
+    this.problem = snapshot;
     if (options?.headers) {
       this.headers = { ...options.headers };
     }
