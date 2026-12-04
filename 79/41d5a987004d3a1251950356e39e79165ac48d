@@ -1,0 +1,21 @@
+src/problem-detail.exception.ts
+  s_8ad8d6f46b8e24::t_057f3fe0d35eae 56-62
+test/unit/problem-detail.exception.spec.ts
+  s_8ad8d6f46b8e24::t_06cb32de5f3da0 51-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7941d5a987004d3a1251950356e39e79165ac48d",
+  "prompts": {},
+  "sessions": {
+    "s_8ad8d6f46b8e24": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "06ab840f-f072-4409-84fd-afe8a04563fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carlos Cima <camcima@users.noreply.github.com>"
+    }
+  }
+}
