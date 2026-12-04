@@ -272,7 +272,8 @@ The request target is reduced to a path on the same origin before it is used as
 - Repeated leading slashes or backslashes collapse to one
   (`//evil.example/x` becomes `/evil.example/x`). Otherwise `instance` would be a
   network-path reference that a consumer resolving it (RFC 9457 §3.1.4) would
-  point at another origin.
+  point at another origin. Tabs, newlines and leading control characters, which
+  URL parsers ignore, are removed first so they cannot hide a second slash.
 - An absolute-form request target (`GET http://host/x`) contributes only its
   path (`/x`), and a target with no path (`OPTIONS *`) omits `instance`.
 

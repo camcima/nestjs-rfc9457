@@ -367,6 +367,32 @@ describe('ProblemDetailsFactory', () => {
         );
         expect(body.instance).toBe('/attacker.example/x');
       });
+
+      // WHATWG URL parsers delete tab/LF/CR anywhere and trim leading C0
+      // controls and spaces, so those characters must not be able to hide a
+      // second leading separator from the collapse above.
+      it.each([
+        ['a tab between slashes', '/\t/attacker.example/x'],
+        ['a newline between slashes', '/\n/attacker.example/x'],
+        ['CRLF between slashes', '/\r\n/attacker.example/x'],
+        ['a leading tab', '\t//attacker.example/x'],
+        ['a leading space', ' //attacker.example/x'],
+        ['a leading NUL', '\u0000//attacker.example/x'],
+        ['tabs inside the authority-looking part', '/\t\\\t/attacker.example/x'],
+        ['a tab in a scheme', 'ht\ttp://attacker.example/x'],
+      ])('keeps instance on the same origin with %s', (_label, url) => {
+        const instance = instanceFor(url);
+        const base = 'https://api.example.com/problems/';
+        if (instance !== undefined) {
+          expect(instance.startsWith('/')).toBe(true);
+          expect(new URL(instance, base).origin).toBe('https://api.example.com');
+        }
+        expect(instance).not.toMatch(/[\t\n\r]/);
+      });
+
+      it('reports the path a tab-split target names once the tab is removed', () => {
+        expect(instanceFor('/\t/attacker.example/x')).toBe('/attacker.example/x');
+      });
     });
 
     it('generates urn:uuid for uuid strategy', () => {

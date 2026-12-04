@@ -25,7 +25,13 @@ import { toSlug } from './utils/slug';
  * dropped too.
  */
 function toPathAbsoluteReference(target: string): string | undefined {
-  let path = target;
+  // Mirror the URL parser a consumer will resolve `instance` with: it deletes
+  // tab/LF/CR anywhere and trims leading C0 controls and spaces, so either
+  // could otherwise hide a second leading separator (`/\t/evil.example`).
+  let path = target.replace(/[\t\n\r]/g, '');
+  let start = 0;
+  while (start < path.length && path.charCodeAt(start) <= 0x20) start++;
+  path = path.slice(start);
   if (!path.startsWith('/') && !path.startsWith('\\')) {
     // Absolute-form: keep only the path the server routed on. Asterisk-form
     // (`*`) and anything unparsable have no path to report.
