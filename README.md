@@ -264,10 +264,23 @@ Rfc9457Module.forRoot({ instanceStrategy: 'request-uri' });
 // instance: "/api/users/42"
 ```
 
-The query string is stripped before the path is used as `instance`, so query
-parameters (which often carry tokens or PII) are never echoed into the response
-body. If you need the full URL including the query string, use a custom callback
-that returns `request.url`.
+The request target is reduced to a path on the same origin before it is used as
+`instance`:
+
+- The query string and any fragment are stripped, so query parameters (which
+  often carry tokens or PII) never appear in `instance`.
+- Repeated leading slashes or backslashes collapse to one
+  (`//evil.example/x` becomes `/evil.example/x`). Otherwise `instance` would be a
+  network-path reference that a consumer resolving it (RFC 9457 §3.1.4) would
+  point at another origin. Tabs, newlines and leading control characters, which
+  URL parsers ignore, are removed first so they cannot hide a second slash.
+- An absolute-form request target (`GET http://host/x`) contributes only its
+  path (`/x`), and a target with no path (`OPTIONS *`) omits `instance`.
+
+Nest's own unmatched-route 404 (`detail: "Cannot GET /path?…"`) has its query
+string dropped the same way, whatever the strategy. Any other `detail` text comes
+from your exceptions and is sent as written. If you need the full URL including
+the query string, use a custom callback that returns `request.url`.
 
 Express's `originalUrl` is preferred when present. Inside a mounted router
 Express rewrites `req.url` relative to the mount point, so a handler mounted at

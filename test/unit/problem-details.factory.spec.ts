@@ -25,6 +25,56 @@ import { ValidationError } from 'class-validator';
 const mockRequest: Rfc9457Request = { url: '/api/users/42', method: 'GET' };
 
 describe('ProblemDetailsFactory', () => {
+  // Nest's catch-all not-found handler throws
+  // `new NotFoundException(\`Cannot ${method} ${originalUrl}\`)`, query string
+  // included. Query parameters often carry tokens (reset links) or PII, so the
+  // query is dropped from that message the same way it is from `instance`.
+  describe('unmatched-route 404 detail', () => {
+    const routeNotFound = (method: string, url: string) =>
+      new NotFoundException(`Cannot ${method} ${url}`);
+
+    it('drops the query string from the request target', () => {
+      const request = { url: '/reset-password?token=SECRET', method: 'GET' };
+      const { status, body } = createFactory().create(routeNotFound('GET', request.url), request);
+      expect(status).toBe(404);
+      expect(body.detail).toBe('Cannot GET /reset-password');
+      expect(JSON.stringify(body)).not.toContain('SECRET');
+    });
+
+    it('matches against originalUrl, which Nest reports on Express', () => {
+      const request = { url: '/x', originalUrl: '/api/x?email=a@b.c', method: 'POST' };
+      const { body } = createFactory().create(routeNotFound('POST', request.originalUrl), request);
+      expect(body.detail).toBe('Cannot POST /api/x');
+    });
+
+    it('drops a fragment as well', () => {
+      const request = { url: '/a?b=1#c', method: 'GET' };
+      const { body } = createFactory().create(routeNotFound('GET', request.url), request);
+      expect(body.detail).toBe('Cannot GET /a');
+    });
+
+    it('leaves a query-free unmatched-route message unchanged', () => {
+      const request = { url: '/missing', method: 'GET' };
+      const { body } = createFactory().create(routeNotFound('GET', request.url), request);
+      expect(body.detail).toBe('Cannot GET /missing');
+    });
+
+    it('does not touch an application NotFoundException that mentions a query', () => {
+      const request = { url: '/search?q=x', method: 'GET' };
+      const { body } = createFactory().create(
+        new NotFoundException('No results for ?q=x'),
+        request,
+      );
+      expect(body.detail).toBe('No results for ?q=x');
+    });
+
+    it('does not touch the message when it names a different request', () => {
+      const request = { url: '/a?token=1', method: 'GET' };
+      const { body } = createFactory().create(routeNotFound('GET', '/b?token=2'), request);
+      expect(body.detail).toBe('Cannot GET /b?token=2');
+    });
+  });
+
   describe('default HttpException mapping', () => {
     it('maps a 404 with custom string detail', () => {
       const factory = createFactory();
@@ -273,6 +323,76 @@ describe('ProblemDetailsFactory', () => {
       });
       expect(body.instance).toBe('/api/users');
       expect(JSON.stringify(body)).not.toContain('secret');
+    });
+
+    // RFC 9457 §3.1.4 resolves a relative `instance` against the document's
+    // base URI, so the client-chosen request target must come out as a
+    // path-absolute reference that cannot point at another origin.
+    describe('request-uri keeps instance on the same origin', () => {
+      const instanceFor = (url: string) =>
+        createFactory({ instanceStrategy: 'request-uri' }).create(new NotFoundException(), {
+          url,
+          method: 'GET',
+        }).body.instance;
+
+      it.each([
+        ['a network-path target', '//attacker.example/users/999', '/attacker.example/users/999'],
+        ['three leading slashes', '///attacker.example/x', '/attacker.example/x'],
+        ['a backslash browsers treat as a slash', '/\\attacker.example/x', '/attacker.example/x'],
+        ['mixed leading separators', '\\/attacker.example/x', '/attacker.example/x'],
+        ['an absolute-form target', 'http://attacker.example/x?y=1', '/x'],
+        ['an absolute-form target with no path', 'https://attacker.example', '/'],
+        ['a fragment', '/api/users/42#frag', '/api/users/42'],
+        ['a fragment after a query', '/api/users?token=s#frag', '/api/users'],
+      ])('normalizes %s', (_label, url, expected) => {
+        expect(instanceFor(url)).toBe(expected);
+      });
+
+      it.each([
+        ['the asterisk-form target', '*'],
+        ['a non-hierarchical URI', 'javascript:alert(1)'],
+        ['an empty target', ''],
+      ])('omits instance for %s', (_label, url) => {
+        expect(instanceFor(url)).toBeUndefined();
+      });
+
+      it('leaves an ordinary path untouched, percent-encoding included', () => {
+        expect(instanceFor('/api/users/J%C3%BCrgen/orders')).toBe('/api/users/J%C3%BCrgen/orders');
+      });
+
+      it('normalizes originalUrl too', () => {
+        const { body } = createFactory({ instanceStrategy: 'request-uri' }).create(
+          new NotFoundException(),
+          { url: '/x', originalUrl: '//attacker.example/x', method: 'GET' },
+        );
+        expect(body.instance).toBe('/attacker.example/x');
+      });
+
+      // WHATWG URL parsers delete tab/LF/CR anywhere and trim leading C0
+      // controls and spaces, so those characters must not be able to hide a
+      // second leading separator from the collapse above.
+      it.each([
+        ['a tab between slashes', '/\t/attacker.example/x'],
+        ['a newline between slashes', '/\n/attacker.example/x'],
+        ['CRLF between slashes', '/\r\n/attacker.example/x'],
+        ['a leading tab', '\t//attacker.example/x'],
+        ['a leading space', ' //attacker.example/x'],
+        ['a leading NUL', '\u0000//attacker.example/x'],
+        ['tabs inside the authority-looking part', '/\t\\\t/attacker.example/x'],
+        ['a tab in a scheme', 'ht\ttp://attacker.example/x'],
+      ])('keeps instance on the same origin with %s', (_label, url) => {
+        const instance = instanceFor(url);
+        const base = 'https://api.example.com/problems/';
+        if (instance !== undefined) {
+          expect(instance.startsWith('/')).toBe(true);
+          expect(new URL(instance, base).origin).toBe('https://api.example.com');
+        }
+        expect(instance).not.toMatch(/[\t\n\r]/);
+      });
+
+      it('reports the path a tab-split target names once the tab is removed', () => {
+        expect(instanceFor('/\t/attacker.example/x')).toBe('/attacker.example/x');
+      });
     });
 
     it('generates urn:uuid for uuid strategy', () => {

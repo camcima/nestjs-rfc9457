@@ -12,6 +12,42 @@ import { ProblemDetailException } from './problem-detail.exception';
 import { Rfc9457ValidationException } from './validation/rfc9457-validation.exception';
 import { toSlug } from './utils/slug';
 
+/**
+ * Reduces a client-chosen request target to a path-absolute reference for the
+ * `'request-uri'` instance strategy, or `undefined` when it has no path.
+ *
+ * RFC 9457 §3.1.4 resolves a relative `instance` against the document's base
+ * URI, so the raw target is not safe to reflect: `//evil.example/x` (and
+ * `/\evil.example/x`, since URL parsers treat `\` as `/` in http(s) URLs) is
+ * a network-path reference that resolves to another origin, and an
+ * absolute-form target (`http://evil.example/x`) names one outright. The
+ * query string (which often carries tokens or PII) and any fragment are
+ * dropped too.
+ */
+function toPathAbsoluteReference(target: string): string | undefined {
+  // Mirror the URL parser a consumer will resolve `instance` with: it deletes
+  // tab/LF/CR anywhere and trims leading C0 controls and spaces, so either
+  // could otherwise hide a second leading separator (`/\t/evil.example`).
+  let path = target.replace(/[\t\n\r]/g, '');
+  let start = 0;
+  while (start < path.length && path.charCodeAt(start) <= 0x20) start++;
+  path = path.slice(start);
+  if (!path.startsWith('/') && !path.startsWith('\\')) {
+    // Absolute-form: keep only the path the server routed on. Asterisk-form
+    // (`*`) and anything unparsable have no path to report.
+    try {
+      path = new URL(path).pathname;
+    } catch {
+      return undefined;
+    }
+    // Non-hierarchical URIs (`javascript:alert(1)`) parse with a bare path.
+    if (!path.startsWith('/')) return undefined;
+  }
+  path = path.split(/[?#]/, 1)[0];
+  // Collapse leading separators to a single slash so no authority can follow.
+  return path.replace(/^[/\\]+/, '/');
+}
+
 @Injectable()
 export class ProblemDetailsFactory {
   private readonly logger = new Logger(ProblemDetailsFactory.name);
@@ -122,7 +158,7 @@ export class ProblemDetailsFactory {
       };
       const detail = this.extractDetail(exception);
       if (detail !== undefined) {
-        result.detail = detail;
+        result.detail = this.redactRouteNotFoundTarget(detail, exceptionStatus, request);
       }
     }
 
@@ -260,8 +296,7 @@ export class ProblemDetailsFactory {
       // Prefer originalUrl: Express rewrites `url` relative to the mount point
       // inside a mounted router, which would report a path the client never
       // requested. Fastify has no originalUrl and its `url` is already stable.
-      const url = request.originalUrl ?? request.url;
-      return url.split('?')[0];
+      return toPathAbsoluteReference(request.originalUrl ?? request.url);
     }
     if (strategy === 'uuid') return `urn:uuid:${randomUUID()}`;
     if (typeof strategy === 'function') {
@@ -276,6 +311,28 @@ export class ProblemDetailsFactory {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Nest's catch-all not-found handler throws a NotFoundException whose
+   * message is `Cannot <METHOD> <url>`, built from the request's full original
+   * URL, query string included. Query parameters often carry tokens
+   * (password-reset links) or PII, so the query and any fragment are dropped
+   * from that message, as they are from `instance`. Only an exact match for
+   * this request's own target is rewritten; any other message is left as-is.
+   */
+  private redactRouteNotFoundTarget(
+    detail: string,
+    status: number,
+    request: Rfc9457Request,
+  ): string {
+    if (status !== 404) return detail;
+    for (const target of [request.originalUrl, request.url]) {
+      if (typeof target === 'string' && detail === `Cannot ${request.method} ${target}`) {
+        return `Cannot ${request.method} ${target.split(/[?#]/, 1)[0]}`;
+      }
+    }
+    return detail;
   }
 
   private extractDetail(exception: unknown): string | undefined {

@@ -48,6 +48,17 @@ describe('ProblemDetailException', () => {
       expect(exception.problem.balance).toBe(30);
     });
 
+    // getResponse() is the other reader (the factory's decorator branch reads
+    // it), so it must return the same snapshot, not the caller's object.
+    it('hands getResponse() the same snapshot as problem', () => {
+      const problem = { status: 402, balance: 30 };
+      const exception = new ProblemDetailException(problem);
+      expect(exception.getResponse()).toBe(exception.problem);
+      expect(exception.getResponse()).not.toBe(problem);
+      problem.balance = 999;
+      expect(exception.getResponse()).toEqual({ status: 402, balance: 30 });
+    });
+
     it('copies supplied headers defensively', () => {
       const headers = { 'Retry-After': '60' };
       const exception = new ProblemDetailException({ status: 429 }, { headers });
