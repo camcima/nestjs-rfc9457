@@ -1,0 +1,23 @@
+README.md
+  s_8ad8d6f46b8e24::t_a974f396539f4a 275-276
+src/problem-details.factory.ts
+  s_8ad8d6f46b8e24::t_6f0673cf6eb9b9 28-34
+test/unit/problem-details.factory.spec.ts
+  s_8ad8d6f46b8e24::t_c99b18bb6ddfa7 370-395
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f452dfed9191f91e07e187b15130c097a2815021",
+  "prompts": {},
+  "sessions": {
+    "s_8ad8d6f46b8e24": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "06ab840f-f072-4409-84fd-afe8a04563fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carlos Cima <camcima@users.noreply.github.com>"
+    }
+  }
+}
