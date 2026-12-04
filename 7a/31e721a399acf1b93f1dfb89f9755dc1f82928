@@ -1,0 +1,23 @@
+.gitignore
+  s_8ad8d6f46b8e24::t_c8892d6aa71526 16-18
+osv-scanner.toml
+  s_8ad8d6f46b8e24::t_c8892d6aa71526 1-12
+SECURITY.md
+  s_8ad8d6f46b8e24::t_c8892d6aa71526 49-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7a31e721a399acf1b93f1dfb89f9755dc1f82928",
+  "prompts": {},
+  "sessions": {
+    "s_8ad8d6f46b8e24": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "06ab840f-f072-4409-84fd-afe8a04563fd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carlos Cima <camcima@users.noreply.github.com>"
+    }
+  }
+}
