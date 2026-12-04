@@ -13,6 +13,12 @@ commitlint) when a release is cut, so contributors no longer add entries by hand
 The generator only prepends the new section, so the hand-written entries below
 are preserved.
 
+## [0.8.1](https://github.com/camcima/nestjs-rfc9457/compare/v0.8.0...v0.8.1) (2026-12-04)
+
+### Bug Fixes
+
+* keep request targets out of instance and 404 detail ([#183](https://github.com/camcima/nestjs-rfc9457/issues/183)) ([5e8dd97](https://github.com/camcima/nestjs-rfc9457/commit/5e8dd97002a1411f11fa0187d3cd8c4ae6b7ab79))
+
 ## [0.8.0](https://github.com/camcima/nestjs-rfc9457/compare/v0.7.0...v0.8.0) (2026-12-03)
 
 ### ⚠ BREAKING CHANGES
