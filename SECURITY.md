@@ -46,7 +46,10 @@ response body — if you find a path where one does, that is a bug worth reporti
 
 ## Supply chain
 
-The library ships **zero runtime dependencies**. CI runs CodeQL, OSV-Scanner, and
-`pnpm audit --prod` on every push and pull request, and gitleaks scans for secrets
-before push. Dev-dependency advisories are out of scope for consumers (see
-`osv-scanner.toml`) since they never reach a published artifact.
+The library ships **zero runtime dependencies**. CI runs CodeQL and OSV-Scanner on
+every push and pull request, and gitleaks scans for secrets before push.
+OSV-Scanner checks the whole lockfile, development tooling included, and fails
+the build on any advisory; one that has been reviewed and cannot be fixed yet is
+ignored individually in `osv-scanner.toml`, with a reason and an expiry date.
+Dev-only advisories never reach a published artifact, so they do not affect
+consumers.

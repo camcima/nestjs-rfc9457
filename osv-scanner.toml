@@ -1,5 +1,12 @@
-# Ignore dev dependency vulnerabilities — this library ships zero runtime deps.
-# Dev deps only affect the local development workflow, not consumers.
-[[PackageOverrides]]
-group = "dev"
-ignore = true
+# OSV-Scanner checks the whole pnpm lockfile, dev dependencies included: pnpm's
+# lockfile carries no dev/prod markers, so a `group = "dev"` package override
+# would never match anything. This library ships zero runtime dependencies, so
+# every advisory here is in development tooling; it still fails CI so the
+# tooling that runs on every push stays patched.
+#
+# When an advisory has been reviewed and cannot be fixed yet, ignore it by ID:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-01-31
+# reason = "dev-only via <chain>; fix only in <version>, which <dependent> cannot take yet"
