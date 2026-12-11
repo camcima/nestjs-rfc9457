@@ -12,6 +12,9 @@ export default defineConfig({
       reportsDirectory: 'coverage',
       include: ['src/**/*.ts'],
       exclude: ['src/**/index.ts'],
+      // Per-metric floors at the current levels (all four are 100% today): enough to
+      // catch a real regression in coverage.
+      thresholds: { statements: 100, branches: 100, functions: 100, lines: 100 },
     },
   },
   plugins: [
