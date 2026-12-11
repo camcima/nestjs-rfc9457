@@ -59,7 +59,6 @@ Install gitleaks if you can; CI scanning does not replace catching a secret befo
 Repo-specific lint settings go in `.oxlintrc.json`: turn a rule off only as narrowly as possible,
 with the reason in a comment. Format ignores go in `.prettierignore`.
 
-
 ## Conventional Commits
 
 Commit messages and **pull request titles** must follow
