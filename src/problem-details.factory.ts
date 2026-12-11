@@ -118,12 +118,11 @@ export class ProblemDetailsFactory {
 
     // Step 2: @ProblemType() decorator metadata
     if (!result && exception != null && typeof exception === 'object') {
-      const constructor = (exception as object).constructor;
+      const constructor = exception.constructor;
       if (constructor) {
-        const metadata: ProblemTypeMetadata | undefined = Reflect.getMetadata(
-          PROBLEM_TYPE_METADATA_KEY,
-          constructor,
-        );
+        const metadata = Reflect.getMetadata(PROBLEM_TYPE_METADATA_KEY, constructor) as
+          | ProblemTypeMetadata
+          | undefined;
         if (metadata) {
           result = { ...metadata };
           // Metadata only carries type identity (type, title, status).
@@ -141,7 +140,7 @@ export class ProblemDetailsFactory {
     // resolved above: the decorator declares the reusable problem type, the
     // instance declares what happened this time, so the instance wins per-member.
     if (!claimedByMapper && exception instanceof ProblemDetailException) {
-      result = { ...(result ?? {}), ...exception.problem };
+      result = { ...result, ...exception.problem };
     }
 
     // Step 4: Validation handling
@@ -247,7 +246,7 @@ export class ProblemDetailsFactory {
       // rejected here; the warning therefore always reports a real substitution
       // and needs no "did it actually change?" guard.
       this.logger.warn(
-        `Ignoring supplied problem status ${result.status}: problem details responses must use an error status (400-599); falling back to ${fallback}`,
+        `Ignoring supplied problem status ${String(result.status)}: problem details responses must use an error status (400-599); falling back to ${fallback}`,
       );
       return fallback;
     }
@@ -346,7 +345,7 @@ export class ProblemDetailsFactory {
         return response === defaultPhrase ? undefined : response;
       }
       if (typeof response === 'object' && response !== null) {
-        const msg = (response as any).message;
+        const msg = (response as { message?: unknown }).message;
         if (typeof msg === 'string' && msg.length > 0) {
           return msg === defaultPhrase ? undefined : msg;
         }
@@ -427,8 +426,8 @@ export class ProblemDetailsFactory {
     if (this.isDefaultValidationException(exception)) {
       const httpException = exception as HttpException;
       const status = httpException.getStatus();
-      const response = httpException.getResponse() as any;
-      const messages: string[] = response.message;
+      const response = httpException.getResponse() as { message: string[] };
+      const messages = response.message;
       if (this.options.validationExceptionMapper) {
         try {
           return { ...this.options.validationExceptionMapper(messages, request, status) };
@@ -466,7 +465,7 @@ export class ProblemDetailsFactory {
     if (!validationStatuses.includes(status)) return false;
     const response = exception.getResponse();
     if (typeof response !== 'object' || response === null) return false;
-    const resp = response as any;
+    const resp = response as { error?: unknown; message?: unknown };
     // ValidationPipe sets `error` to the HTTP status phrase for the chosen
     // status. The comparison is case-insensitive because Nest's phrases can
     // differ from Node's in casing (418: "I'm a teapot" vs "I'm a Teapot").

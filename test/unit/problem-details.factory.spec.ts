@@ -465,7 +465,7 @@ describe('ProblemDetailsFactory', () => {
         title: 'Shared',
       });
       const factory = createFactory({
-        exceptionMapper: () => sharedResult as any,
+        exceptionMapper: () => sharedResult,
       });
       // Should not throw even though the returned object is frozen
       expect(() => factory.create(new BadRequestException(), mockRequest)).not.toThrow();
@@ -802,7 +802,7 @@ describe('ProblemDetailsFactory', () => {
 
     it('does not mutate the object returned by validationExceptionMapper', () => {
       const shared = Object.freeze({ status: 400, title: 'Validation Failed' });
-      const factory = createFactory({ validationExceptionMapper: () => shared as any });
+      const factory = createFactory({ validationExceptionMapper: () => shared });
       const exception = new BadRequestException({ message: ['x'], error: 'Bad Request' });
       expect(() => factory.create(exception, mockRequest)).not.toThrow();
     });
