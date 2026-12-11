@@ -1,0 +1,36 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // The shared rules live in .oxlint/standard.json, byte-copied from the standard. This file
+  // adds only what is specific to this repo: `ignorePatterns` (oxlint already skips what
+  // .gitignore lists) and `overrides`, each disable with its reason.
+  "extends": ["./.oxlint/standard.json"],
+  "options": {
+    "typeAware": true
+  },
+  "overrides": [
+    {
+      // Carried over from the old ESLint config, which set `no-explicit-any` off: the library
+      // deals with arbitrary thrown values and Nest's loosely typed request/response objects.
+      "files": ["**/*.ts"],
+      "rules": {
+        "typescript/no-explicit-any": "off"
+      }
+    },
+    {
+      // Tests drive the app through supertest and Nest's `getHttpServer()`, which return `any`,
+      // read untyped JSON response bodies, and deliberately throw non-Error values to exercise
+      // the exception filter. The no-unsafe-* family and the throw/reject rules would flag
+      // nearly every line without improving the assertions.
+      "files": ["test/**"],
+      "rules": {
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/only-throw-error": "off",
+        "typescript/prefer-promise-reject-errors": "off"
+      }
+    }
+  ]
+}

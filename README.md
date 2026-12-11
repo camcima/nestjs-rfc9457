@@ -1283,7 +1283,7 @@ Vulnerability reports go through [GitHub Security Advisories](https://github.com
 
 | Hook         | Tool                                             | Purpose                      |
 | ------------ | ------------------------------------------------ | ---------------------------- |
-| `pre-commit` | ESLint + Prettier                                | Code quality on staged files |
+| `pre-commit` | oxlint + oxfmt                                    | Code quality on staged files |
 | `pre-push`   | [Gitleaks](https://github.com/gitleaks/gitleaks) | Secret scanning before push  |
 
 Gitleaks must be [installed locally](https://github.com/gitleaks/gitleaks#installing). The pre-push hook will skip if Gitleaks is not available.

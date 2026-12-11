@@ -39,6 +39,16 @@ updates:
       nestjs:
         patterns:
           - '@nestjs/*'
+      # The Oxc tools move together: oxlint has a peer range on oxlint-tsgolint,
+      # and oxfmt is pre-1.0, so a minor can reformat code. All update types,
+      # in one PR; if it reformats, commit `pnpm format` on that PR and copy
+      # the new versions to camcima/lib-standards so every repo stays on the
+      # same pins.
+      oxc:
+        patterns:
+          - oxlint
+          - oxlint-tsgolint
+          - oxfmt
       dev-dependencies:
         dependency-type: development
         update-types:

@@ -28,9 +28,9 @@ pnpm run test:unit     # unit tests only
 pnpm run test:e2e      # Express and Fastify e2e tests only
 pnpm run test:watch    # watch mode
 pnpm run test:coverage # tests with coverage
-pnpm run lint          # type-aware ESLint
-pnpm run format:fix    # format src and test with Prettier
-pnpm run format:check  # check formatting of the whole repo without writing
+pnpm run lint          # type check, then oxlint
+pnpm run format        # format with oxfmt
+pnpm run format:check  # check formatting without writing
 pnpm run build         # build
 pnpm run verify:pack   # pack the tarball and check it as a consumer would
 ```
@@ -43,12 +43,22 @@ devDependencies they need.
 
 [Lefthook](https://github.com/evilmartians/lefthook) runs these checks:
 
-- **pre-commit** (in parallel): ESLint and `prettier --check` on staged files, plus
+- **pre-commit** (in parallel): `oxlint --deny-warnings` and `oxfmt --check` on staged files, plus
   `gitleaks git --pre-commit --staged --redact` when [gitleaks](https://github.com/gitleaks/gitleaks) is installed
 - **commit-msg**: commitlint validates the message against Conventional Commits
 - **pre-push**: gitleaks over the commits being pushed (`@{u}..HEAD`), when installed
 
 Install gitleaks if you can; CI scanning does not replace catching a secret before it is pushed.
+
+## Lint and format
+
+[oxlint](https://oxc.rs/docs/guide/usage/linter) lints with the shared rule set in
+`.oxlint/standard.json`, including type-aware rules, and
+[oxfmt](https://oxc.rs/docs/guide/usage/formatter) formats in the shared style from
+`.oxfmtrc.json`. Both files are copied from the camcima library standard, so change neither here.
+Repo-specific lint settings go in `.oxlintrc.json`: turn a rule off only as narrowly as possible,
+with the reason in a comment. Format ignores go in `.prettierignore`.
+
 
 ## Conventional Commits
 
