@@ -1,0 +1,30 @@
+test/unit/problem-details.factory.spec.ts
+  s_3ba5b4e6c24bc7::t_c3e24072d48ca2 1279,1291,1304
+test/unit/rfc9457.exception-filter.spec.ts
+  s_3ba5b4e6c24bc7::t_c3e24072d48ca2 222,379,394,798,1094,1137,1194
+src/rfc9457.interfaces.ts
+  s_3ba5b4e6c24bc7::t_7ca3a653e541e8 155,157,159
+src/swagger/apply-problem-detail-responses.ts
+  s_3ba5b4e6c24bc7::t_7ca3a653e541e8 15
+src/problem-details.factory.ts
+  s_3ba5b4e6c24bc7::t_c3e24072d48ca2 352-356
+  s_3ba5b4e6c24bc7::t_7ca3a653e541e8 485
+.oxlintrc.json
+  s_3ba5b4e6c24bc7::t_7ca3a653e541e8 12-14,17,22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8bf3bed2e6c02afeb1d360548489dffd914bb732",
+  "prompts": {},
+  "sessions": {
+    "s_3ba5b4e6c24bc7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "026b10e8-86f9-483c-a437-b1eb201e8c28",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carlos Cima <camcima@users.noreply.github.com>"
+    }
+  }
+}
