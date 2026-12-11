@@ -349,7 +349,11 @@ export class ProblemDetailsFactory {
         if (typeof msg === 'string' && msg.length > 0) {
           return msg === defaultPhrase ? undefined : msg;
         }
-        if (Array.isArray(msg) && msg.length > 0 && msg.every((m: any) => typeof m === 'string')) {
+        if (
+          Array.isArray(msg) &&
+          msg.length > 0 &&
+          msg.every((m: unknown) => typeof m === 'string')
+        ) {
           const joined = msg.join('; ');
           // Same boilerplate suppression as the string branch above
           return joined === defaultPhrase ? undefined : joined;
@@ -478,7 +482,7 @@ export class ProblemDetailsFactory {
       return false;
     }
     const msg = resp.message;
-    return Array.isArray(msg) && msg.length > 0 && msg.every((m: any) => typeof m === 'string');
+    return Array.isArray(msg) && msg.length > 0 && msg.every((m: unknown) => typeof m === 'string');
   }
 
   /**

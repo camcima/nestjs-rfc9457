@@ -152,8 +152,11 @@ export interface Rfc9457OptionsFactory {
 }
 
 export interface Rfc9457AsyncModuleOptions {
+  // oxlint-disable-next-line typescript/no-explicit-any -- public API mirrors Nest's ModuleMetadata/FactoryProvider; unknown[] would reject typed factories
   imports?: any[];
+  // oxlint-disable-next-line typescript/no-explicit-any -- public API mirrors Nest's ModuleMetadata/FactoryProvider; unknown[] would reject typed factories
   useFactory?: (...args: any[]) => Promise<Rfc9457ModuleOptions> | Rfc9457ModuleOptions;
+  // oxlint-disable-next-line typescript/no-explicit-any -- public API mirrors Nest's ModuleMetadata/FactoryProvider; unknown[] would reject typed factories
   inject?: any[];
   useClass?: Type<Rfc9457OptionsFactory>;
   useExisting?: Type<Rfc9457OptionsFactory>;

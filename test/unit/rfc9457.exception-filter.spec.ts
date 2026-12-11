@@ -219,6 +219,7 @@ describe('Rfc9457ExceptionFilter', () => {
     it('logs with an undefined trace slot when the mapper throws a non-Error value', () => {
       const { filter, mockHost, mockHttpAdapter } = createMocks({
         exceptionMapper: () => {
+          // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: a string reaches the catch handler as a non-Error value
           throw 'string bug';
         },
       });
@@ -375,6 +376,7 @@ describe('Rfc9457ExceptionFilter', () => {
       const { filter, mockHost, mockHttpAdapter } = createMocks({
         catchAllExceptions: true,
         onUnhandled: () => {
+          // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: a string thrown by a failing callback
           throw 'string failure';
         },
       });
@@ -389,6 +391,7 @@ describe('Rfc9457ExceptionFilter', () => {
     it('contains an async onUnhandled rejection with a non-Error reason', async () => {
       const { filter, mockHost } = createMocks({
         catchAllExceptions: true,
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- deliberately non-Error: onUnhandled rejecting with a string
         onUnhandled: (() => Promise.reject('string rejection')) as unknown as (
           exception: unknown,
           request: any,
@@ -792,6 +795,7 @@ describe('committed response guard', () => {
       try {
         const { filter, mockHost, mockHttpAdapter } = createMocks({
           responseHeaders: () => {
+            // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: a string thrown from a mapper
             throw 'a string, not an Error';
           },
         });
@@ -1087,6 +1091,7 @@ describe('filter failure containment', () => {
 
   it('logs a non-Error filter failure with an undefined trace slot', () => {
     const createSpy = vi.spyOn(ProblemDetailsFactory.prototype, 'create').mockImplementation(() => {
+      // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: a string thrown while writing the response
       throw 'a string, not an Error';
     });
     try {
@@ -1129,6 +1134,7 @@ describe('fallback documents: edge cases', () => {
 
   const throwingString = {
     toJSON() {
+      // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: a string thrown while writing the response
       throw 'a string, not an Error';
     },
   };
@@ -1185,6 +1191,7 @@ describe('fallback documents: edge cases', () => {
     it('logs a non-Error write failure with an undefined trace slot', () => {
       const mocks = createMocks();
       mocks.rawReply.mockImplementation(() => {
+        // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: a string thrown while ending the response
         throw 'a string, not an Error';
       });
       mocks.filter.catch(new NotFoundException('gone'), mocks.mockHost);
