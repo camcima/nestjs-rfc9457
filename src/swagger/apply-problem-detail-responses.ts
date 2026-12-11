@@ -12,7 +12,7 @@ import { ProblemDetailDto, ValidationProblemDetailDto } from './problem-detail.d
  */
 export interface DiscoveredController {
   /** The controller class, when available. */
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type -- must remain a supertype of Nest's InstanceWrapper['metatype'] (Type<T> | Function | null)
+  // oxlint-disable-next-line typescript/no-unsafe-function-type -- must remain a supertype of Nest's InstanceWrapper['metatype'] (Type<T> | Function | null)
   metatype?: Type<unknown> | Function | null;
   /** The provider token name (usually the class name). */
   name?: string;

@@ -465,7 +465,7 @@ describe('ProblemDetailsFactory', () => {
         title: 'Shared',
       });
       const factory = createFactory({
-        exceptionMapper: () => sharedResult as any,
+        exceptionMapper: () => sharedResult,
       });
       // Should not throw even though the returned object is frozen
       expect(() => factory.create(new BadRequestException(), mockRequest)).not.toThrow();
@@ -802,7 +802,7 @@ describe('ProblemDetailsFactory', () => {
 
     it('does not mutate the object returned by validationExceptionMapper', () => {
       const shared = Object.freeze({ status: 400, title: 'Validation Failed' });
-      const factory = createFactory({ validationExceptionMapper: () => shared as any });
+      const factory = createFactory({ validationExceptionMapper: () => shared });
       const exception = new BadRequestException({ message: ['x'], error: 'Bad Request' });
       expect(() => factory.create(exception, mockRequest)).not.toThrow();
     });
@@ -1276,6 +1276,7 @@ describe('ProblemDetailsFactory', () => {
     it('logs with an undefined trace slot when callbacks throw non-Error values', () => {
       const mapperFactory = createFactory({
         exceptionMapper: () => {
+          // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: a mapper throwing a string
           throw 'mapper string bug';
         },
       });
@@ -1287,6 +1288,7 @@ describe('ProblemDetailsFactory', () => {
 
       const strategyFactory = createFactory({
         instanceStrategy: () => {
+          // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: an instance strategy throwing a string
           throw 'strategy string bug';
         },
       });
@@ -1299,6 +1301,7 @@ describe('ProblemDetailsFactory', () => {
 
       const validationFactory = createFactory({
         validationExceptionMapper: () => {
+          // oxlint-disable-next-line typescript/only-throw-error -- deliberately non-Error: a validation mapper throwing a string
           throw 'validation string bug';
         },
       });

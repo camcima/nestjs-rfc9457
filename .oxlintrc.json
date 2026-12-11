@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // The shared rules live in .oxlint/standard.json, byte-copied from the standard. This file
+  // adds only what is specific to this repo: `ignorePatterns` (oxlint already skips what
+  // .gitignore lists) and `overrides`, each disable with its reason.
+  "extends": ["./.oxlint/standard.json"],
+  "options": {
+    "typeAware": true
+  },
+  "overrides": [
+    {
+      // supertest `res.body`, Nest's `getHttpServer()` and the OpenAPI JSON fixtures are
+      // untyped (`any`), so the no-unsafe-* family flags nearly every assertion in the tests.
+      // Test-only: `no-explicit-any` covers the loosely typed mocks and request/response stubs.
+      "files": ["test/**"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-return": "off"
+      }
+    }
+  ]
+}

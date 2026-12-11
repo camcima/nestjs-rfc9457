@@ -2,30 +2,33 @@
   "name": "@camcima/nestjs-rfc9457",
   "version": "0.8.1",
   "description": "NestJS library for RFC 9457 Problem Details responses",
-  "author": "Carlos Cima",
-  "license": "MIT",
   "keywords": [
-    "nestjs",
-    "rfc9457",
-    "rfc7807",
-    "problem-details",
+    "api",
     "error-handling",
-    "api"
+    "nestjs",
+    "problem-details",
+    "rfc7807",
+    "rfc9457"
   ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/camcima/nestjs-rfc9457.git"
-  },
   "homepage": "https://github.com/camcima/nestjs-rfc9457#readme",
   "bugs": {
     "url": "https://github.com/camcima/nestjs-rfc9457/issues"
   },
-  "publishConfig": {
-    "access": "public"
+  "license": "MIT",
+  "author": "Carlos Cima",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/camcima/nestjs-rfc9457.git"
   },
+  "files": [
+    "CHANGELOG.md",
+    "dist",
+    "src",
+    "!dist/.tsbuildinfo"
+  ],
+  "sideEffects": false,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -37,22 +40,14 @@
     },
     "./package.json": "./package.json"
   },
-  "files": [
-    "CHANGELOG.md",
-    "dist",
-    "src",
-    "!dist/.tsbuildinfo"
-  ],
-  "engines": {
-    "node": ">=22"
+  "publishConfig": {
+    "access": "public"
   },
-  "packageManager": "pnpm@11.29.0",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "lint": "eslint 'src/**/*.ts' 'test/**/*.ts'",
-    "format": "prettier --check 'src/**/*.ts' 'test/**/*.ts'",
-    "format:check": "prettier --check .",
-    "format:fix": "prettier --write 'src/**/*.ts' 'test/**/*.ts'",
+    "lint": "tsc --noEmit && oxlint --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:unit": "vitest run test/unit",
@@ -66,21 +61,6 @@
     "audit:deps": "pnpm audit --prod",
     "audit:secrets": "gitleaks git --no-banner --redact -v",
     "prepare": "lefthook install"
-  },
-  "peerDependencies": {
-    "@nestjs/common": "^10.0.0 || ^11.0.0 || ^12.0.0",
-    "@nestjs/core": "^10.0.0 || ^11.0.0 || ^12.0.0",
-    "@nestjs/swagger": "^7.0.0 || ^8.0.0 || ^11.0.0 || ^12.0.0",
-    "class-validator": "^0.14.0 || ^0.15.0",
-    "reflect-metadata": "^0.1.13 || ^0.2.0"
-  },
-  "peerDependenciesMeta": {
-    "class-validator": {
-      "optional": true
-    },
-    "@nestjs/swagger": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
@@ -99,12 +79,10 @@
     "@vitest/coverage-v8": "^4.1.9",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
-    "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.6",
-    "globals": "^17.7.0",
     "lefthook": "^2.1.9",
-    "prettier": "^3.9.4",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
     "publint": "^0.3.25",
     "reflect-metadata": "^0.2.2",
     "release-it": "^21.1.3",
@@ -112,8 +90,26 @@
     "supertest": "^7.2.2",
     "ts-node": "^10.9.2",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.74.0",
     "unplugin-swc": "^2.0.0",
     "vitest": "^4.1.9"
-  }
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^10.0.0 || ^11.0.0 || ^12.0.0",
+    "@nestjs/core": "^10.0.0 || ^11.0.0 || ^12.0.0",
+    "@nestjs/swagger": "^7.0.0 || ^8.0.0 || ^11.0.0 || ^12.0.0",
+    "class-validator": "^0.14.0 || ^0.15.0",
+    "reflect-metadata": "^0.1.13 || ^0.2.0"
+  },
+  "peerDependenciesMeta": {
+    "class-validator": {
+      "optional": true
+    },
+    "@nestjs/swagger": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@11.29.0"
 }

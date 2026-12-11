@@ -134,7 +134,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     // (e.g., DatabaseException) even without catchAllExceptions.
     if (this.options.exceptionMapper) {
       const ctx = host.switchToHttp();
-      const request = ctx.getRequest();
+      const request = ctx.getRequest<Rfc9457Request>();
       let mapped: ProblemDetail | null = null;
       try {
         mapped = this.options.exceptionMapper(exception, request);
@@ -147,7 +147,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
         );
       }
       if (mapped) {
-        const response = ctx.getResponse();
+        const response: unknown = ctx.getResponse();
         const { status, body } = this.factory.createFromMapped(mapped, exception, request);
         this.sendProblem(response, body, status, exception, request);
         return true;
@@ -173,8 +173,8 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     }
 
     const ctx = host.switchToHttp();
-    const request = ctx.getRequest();
-    const response = ctx.getResponse();
+    const request = ctx.getRequest<Rfc9457Request>();
+    const response: unknown = ctx.getResponse();
     // skipMapper: the filter already ran the mapper above and it returned null
     const { status, body } = this.factory.create(exception, request, { skipMapper: true });
 
@@ -262,7 +262,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
    */
   private warnIfDecoratedButDelegated(exception: unknown): void {
     if (exception == null || typeof exception !== 'object') return;
-    const constructor = (exception as object).constructor;
+    const constructor = exception.constructor;
     if (!constructor || this.warnedDecoratedClasses.has(constructor)) return;
     if (!Reflect.getMetadata(PROBLEM_TYPE_METADATA_KEY, constructor)) return;
     this.warnedDecoratedClasses.add(constructor);

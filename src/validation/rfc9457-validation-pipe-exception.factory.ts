@@ -39,7 +39,7 @@ export function createRfc9457ValidationPipeExceptionFactory(
  */
 function stripRequestData(errors: unknown, seen: WeakSet<object>): void {
   if (!Array.isArray(errors)) return;
-  for (const error of errors) {
+  for (const error of errors as unknown[]) {
     if (typeof error !== 'object' || error === null || seen.has(error)) continue;
     seen.add(error);
     const entry = error as { target?: unknown; value?: unknown; children?: unknown };
