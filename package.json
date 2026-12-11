@@ -4,6 +4,25 @@
   "description": "NestJS library for RFC 9457 Problem Details responses",
   "author": "Carlos Cima",
   "license": "MIT",
+  "keywords": [
+    "nestjs",
+    "rfc9457",
+    "rfc7807",
+    "problem-details",
+    "error-handling",
+    "api"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/camcima/nestjs-rfc9457.git"
+  },
+  "homepage": "https://github.com/camcima/nestjs-rfc9457#readme",
+  "bugs": {
+    "url": "https://github.com/camcima/nestjs-rfc9457/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "sideEffects": false,
@@ -15,7 +34,8 @@
     "./swagger": {
       "types": "./dist/swagger/index.d.ts",
       "default": "./dist/swagger/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "CHANGELOG.md",
@@ -26,21 +46,26 @@
   "engines": {
     "node": ">=22"
   },
-  "packageManager": "pnpm@9.15.0",
+  "packageManager": "pnpm@11.29.0",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint 'src/**/*.ts' 'test/**/*.ts'",
     "format": "prettier --check 'src/**/*.ts' 'test/**/*.ts'",
+    "format:check": "prettier --check .",
     "format:fix": "prettier --write 'src/**/*.ts' 'test/**/*.ts'",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:unit": "vitest run test/unit",
     "test:e2e": "vitest run test/e2e",
     "test:cov": "vitest run --coverage",
+    "test:coverage": "vitest run --coverage --reporter=default --reporter=junit --outputFile=test-report.junit.xml",
+    "verify:pack": "node scripts/verify-pack.mjs --attw-profile node16 --with @nestjs/swagger",
     "prepublishOnly": "pnpm run build",
     "release": "release-it",
+    "release:tag": "node scripts/release-guard.mjs tag",
     "audit:deps": "pnpm audit --prod",
-    "audit:secrets": "gitleaks git --no-banner --redact -v"
+    "audit:secrets": "gitleaks git --no-banner --redact -v",
+    "prepare": "lefthook install"
   },
   "peerDependencies": {
     "@nestjs/common": "^10.0.0 || ^11.0.0 || ^12.0.0",
@@ -58,6 +83,7 @@
     }
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
     "@commitlint/cli": "^21.2.0",
     "@commitlint/config-conventional": "^21.2.0",
     "@nestjs/common": "^12.0.1",
@@ -79,6 +105,7 @@
     "globals": "^17.7.0",
     "lefthook": "^2.1.9",
     "prettier": "^3.9.4",
+    "publint": "^0.3.25",
     "reflect-metadata": "^0.2.2",
     "release-it": "^21.1.3",
     "rxjs": "^7.8.2",
@@ -88,39 +115,5 @@
     "typescript-eslint": "^8.74.0",
     "unplugin-swc": "^2.0.0",
     "vitest": "^4.1.9"
-  },
-  "pnpm": {
-    "overrides": {
-      "@babel/core@<7.29.6": "^7.29.6",
-      "@nestjs/platform-express>multer": "^2.5.0",
-      "@nestjs/platform-fastify>fastify": "5.12.7",
-      "basic-ftp@<5.3.0": ">=5.3.0",
-      "brace-expansion@5.0.5": "5.0.6",
-      "fast-uri@<3.1.5": "^3.1.5",
-      "fastify@<5.12.1": ">=5.12.1",
-      "find-my-way": "^9.7.0",
-      "form-data@<4.0.6": "^4.0.6",
-      "js-yaml@5.2.1": "5.2.2",
-      "js-yaml@<4.3.1": "^4.3.1",
-      "lodash@<4.18.0": ">=4.18.0",
-      "multer@<2.3.0": "^2.3.0",
-      "nanoid@<3.3.18": "^3.3.18",
-      "path-to-regexp@<8.4.0": ">=8.4.0",
-      "qs@<6.16.0": "^6.16.0",
-      "release-it>undici": "^7.30.1",
-      "undici@<7.29.0": "^7.29.0"
-    }
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/camcima/nestjs-rfc9457.git"
-  },
-  "keywords": [
-    "nestjs",
-    "rfc9457",
-    "rfc7807",
-    "problem-details",
-    "error-handling",
-    "api"
-  ]
+  }
 }

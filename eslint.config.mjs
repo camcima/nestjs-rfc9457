@@ -7,9 +7,14 @@ export default tseslint.config(
     ignores: [
       'dist/**',
       'coverage/**',
-      'commitlint.config.js',
+      'commitlint.config.mjs',
       'vitest.config.ts',
       'eslint.config.mjs',
+      // Byte-copied from lib-standards (same list as .prettierignore).
+      'scripts/lib/',
+      'scripts/release-guard.mjs',
+      'scripts/release-notes.mjs',
+      'scripts/verify-pack.mjs',
     ],
   },
   ...tseslint.configs.recommended,

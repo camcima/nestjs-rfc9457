@@ -68,12 +68,8 @@ import { applyProblemDetailResponses } from '@camcima/nestjs-rfc9457/swagger';
 
 SwaggerModule.setup('/api', app, () => {
   applyProblemDetailResponses(app, {
-    statuses: [
-      /* every status the API actually returns, e.g. 400, 404, 422, 500 */
-    ],
-    validationStatuses: [
-      /* statuses that use Tier 2 structured errors */
-    ],
+    statuses: [/* every status the API actually returns, e.g. 400, 404, 422, 500 */],
+    validationStatuses: [/* statuses that use Tier 2 structured errors */],
   });
   return SwaggerModule.createDocument(app, config);
 });

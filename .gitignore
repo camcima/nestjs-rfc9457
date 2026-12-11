@@ -16,3 +16,4 @@ skills/*-workspace/
 # Local deepsec scan workspace and its reports
 .deepsec/
 findings/
+test-report.junit.xml

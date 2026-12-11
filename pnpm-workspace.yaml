@@ -1,0 +1,76 @@
+# Standard supply-chain settings shared by the camcima libraries; the drift
+# check compares the three settings below.
+
+# Refuse package versions published less than 7 days ago (minutes), so a hijacked release has time to be caught.
+minimumReleaseAge: 10080
+
+# Refuse transitive dependencies that resolve to git or tarball URLs instead of the registry.
+blockExoticSubdeps: true
+
+# Fail installs when a package's trust evidence (provenance/publisher) is weaker than in an earlier release.
+trustPolicy: no-downgrade
+
+# Add `trustPolicyExclude` entries only with a reason (advisory or why the
+# package lacks provenance) and a date.
+
+# Lifecycle scripts are denied by default. Every entry is true/false with a reason.
+allowBuilds:
+  # Hooks must install: `prepare` runs `lefthook install`.
+  lefthook: true
+  # postinstall fetches the native binary vitest/unplugin-swc use to transform TypeScript.
+  '@swc/core': true
+  # The Nest 10 and 11 releases that peer-compat installs run a funding-message postinstall;
+  # not needed, and pnpm 11 fails the install on an unreviewed build script.
+  '@nestjs/core': false
+  # Scarf analytics postinstall pulled in via swagger-ui-dist; telemetry only, not needed.
+  '@scarf/scarf': false
+
+# `overrides` MUST stay the last key in this file: the peer-compat CI job deletes
+# everything from the `overrides:` line to the end of the file.
+#
+# Security floors for dev-only transitive dependencies. They are not published, so
+# they only protect this repo's own installs (and `audit:deps` is --prod, so it will
+# not catch a regression here). The peer-compat CI job drops this block on purpose:
+# several floors (for example path-to-regexp >= 8) cannot load under Nest 10's Express 4.
+# Entries come from the former package.json `pnpm.overrides`; each carries the date it was
+# added (from git history) and the reason where one is recorded.
+overrides:
+  # 2026-06-23 (730661f, #84): OSV findings in transitive dev dependencies.
+  '@babel/core@<7.29.6': ^7.29.6
+  # 2026-10-25 (db5d439): GHSA-q7qp-rjg7-q26m; platform-express pins multer exactly, so the
+  # upstream pin kept the vulnerable version.
+  '@nestjs/platform-express>multer': ^2.5.0
+  # 2026-10-25 (db5d439): GHSA-389g-gv7q-r4x8; platform-fastify pins fastify exactly, so the
+  # upstream pin kept the vulnerable version.
+  '@nestjs/platform-fastify>fastify': 5.12.7
+  # 2026-04-18 (a881b2e): vulnerable transitive dependency; original advisory not recorded.
+  basic-ftp@<5.3.0: '>=5.3.0'
+  # 2026-05-30 (cf70d7f, #57): added 2026-05-30, original advisory not recorded.
+  brace-expansion@5.0.5: 5.0.6
+  # 2026-08-18 (bf2c41e, #125): added 2026-08-18, original advisory not recorded.
+  fast-uri@<3.1.5: ^3.1.5
+  # 2026-09-27 (59b4143): raised fastify security floor; original advisory not recorded.
+  fastify@<5.12.1: '>=5.12.1'
+  # 2026-08-18 (bf2c41e, #125): added 2026-08-18, original advisory not recorded.
+  find-my-way: ^9.7.0
+  # 2026-06-23 (730661f, #84): OSV findings in transitive dev dependencies.
+  form-data@<4.0.6: ^4.0.6
+  # 2026-08-18 (bf2c41e, #125): added 2026-08-18, original advisory not recorded.
+  js-yaml@5.2.1: 5.2.2
+  # 2026-06-23 (730661f, #84): OSV findings in transitive dev dependencies.
+  js-yaml@<4.3.1: ^4.3.1
+  # 2026-04-06 (e6e4c49): OSV findings in dev dependencies.
+  lodash@<4.18.0: '>=4.18.0'
+  # 2026-06-23 (730661f, #84): OSV findings in transitive dev dependencies.
+  multer@<2.3.0: ^2.3.0
+  # 2026-08-18 (bf2c41e, #125): added 2026-08-18, original advisory not recorded.
+  nanoid@<3.3.18: ^3.3.18
+  # 2026-04-06 (e6e4c49): OSV findings in dev dependencies.
+  path-to-regexp@<8.4.0: '>=8.4.0'
+  # 2026-05-30 (cf70d7f, #57); floor raised 2026-09-27 (59b4143): original advisory not recorded.
+  qs@<6.16.0: ^6.16.0
+  # 2026-10-25 (db5d439): GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472, GHSA-xjj6-f33q-929c;
+  # release-it pins undici exactly.
+  release-it>undici: ^7.30.1
+  # 2026-04-06 (e6e4c49) and 2026-06-23 (730661f, #84): OSV findings in dev dependencies.
+  undici@<7.29.0: ^7.29.0
