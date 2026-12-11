@@ -1,0 +1,19 @@
+codecov.yml
+  s_803e64adcbb5f5::t_993fa8632f5315 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "708b0f621f6131b24a36df36de2ad105880e56ba",
+  "prompts": {},
+  "sessions": {
+    "s_803e64adcbb5f5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6cd90c66-0fbe-452e-a1fc-fb81b86128a5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Carlos Cima <camcima@users.noreply.github.com>"
+    }
+  }
+}
