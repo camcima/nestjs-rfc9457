@@ -22,6 +22,8 @@ allowBuilds:
   # The Nest 10 and 11 releases that peer-compat installs run a funding-message postinstall;
   # not needed, and pnpm 11 fails the install on an unreviewed build script.
   '@nestjs/core': false
+  # Scarf analytics postinstall pulled in via swagger-ui-dist; telemetry only, not needed.
+  '@scarf/scarf': false
 
 # `overrides` MUST stay the last key in this file: the peer-compat CI job deletes
 # everything from the `overrides:` line to the end of the file.
