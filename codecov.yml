@@ -4,7 +4,7 @@ coverage:
   status:
     project:
       default:
-        target: 100% # placeholder: set from Codecov's own figure after the first upload
+        target: 100% # Codecov reports 100.0% (lines and branches)
     patch: false
 
 # Only for repos that upload more than one report (for example unit and
