@@ -13,6 +13,33 @@ commitlint) when a release is cut, so contributors no longer add entries by hand
 The generator only prepends the new section, so the hand-written entries below
 are preserved.
 
+## [0.9.0](https://github.com/camcima/nestjs-rfc9457/compare/v0.8.1...v0.9.0) (2026-12-22)
+
+### ⚠ BREAKING CHANGES
+
+* `forRoot` and `forRootAsync` throw a `TypeError` naming a malformed option, instead of failing
+  later while handling an error.
+* An `instance` supplied by the application is kept.
+* Relative `type` references starting with `/`, `.`, `?` or `#` pass through unchanged.
+* The message of a plain `Error` decorated with `@ProblemType` becomes `detail` only when the
+  decorator declares a 4xx status, so internal messages no longer leak on a 5xx.
+* 4xx errors raised by the HTTP adapter, such as body parsing errors, are logged at debug level and
+  no longer reach `onUnhandled`.
+
+### Features
+
+* add an `onProblem(problem, exception, request)` observer for logging and metrics ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+* accept a `cause` option on `ProblemDetailException` ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+
+### Bug Fixes
+
+* validate options at startup, keep supplied instance, hide decorated 5xx messages ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+* merge validation `errors` with `@ProblemType` metadata ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+* keep the status of Express and Fastify client errors, as Nest's default handler does ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+* log 5xx exceptions when `suppress5xxDetail` is on and `onProblem` is not set ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+* ignore framing headers such as `content-length` set by an exception ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+* keep responses that are already documented in `ApplyProblemDetailResponses` ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+
 ## [0.8.1](https://github.com/camcima/nestjs-rfc9457/compare/v0.8.0...v0.8.1) (2026-12-04)
 
 ### Bug Fixes
