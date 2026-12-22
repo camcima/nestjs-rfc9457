@@ -180,3 +180,20 @@ describe('ProblemDetailException', () => {
     });
   });
 });
+
+describe('ProblemDetailException diagnostics', () => {
+  it('uses detail, then title, as the error message', () => {
+    expect(new ProblemDetailException({ status: 402, title: 'T', detail: 'D' }).message).toBe('D');
+    expect(new ProblemDetailException({ status: 402, title: 'T' }).message).toBe('T');
+    expect(new ProblemDetailException({ status: 402 }).message).toBe('Problem Detail Exception');
+  });
+
+  it('carries a cause without exposing it in the response', () => {
+    const cause = new Error('driver failure');
+    const exception = new ProblemDetailException({ status: 503 }, { cause });
+    expect(exception.cause).toBe(cause);
+    expect(JSON.stringify(createFactory().create(exception, mockRequest).body)).not.toContain(
+      'driver failure',
+    );
+  });
+});

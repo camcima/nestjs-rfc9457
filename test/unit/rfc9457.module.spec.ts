@@ -223,3 +223,51 @@ describe('Rfc9457Module', () => {
     });
   });
 });
+
+describe('option validation', () => {
+  const invalid: [string, unknown][] = [
+    ['typeBaseUri', 42],
+    ['instanceStrategy', 'request_uri'],
+    ['validationStatuses', 400],
+    ['validationStatuses', ['400']],
+    ['validationStatuses', [200]],
+    ['catchAllExceptions', 'false'],
+    ['suppress5xxDetail', 'true'],
+    ['exceptionMapper', {}],
+    ['validationExceptionMapper', {}],
+    ['responseHeaders', {}],
+    ['onUnhandled', {}],
+    ['onProblem', {}],
+  ];
+
+  it.each(invalid)('forRoot() rejects an invalid %s (%j)', (name, value) => {
+    expect(() => Rfc9457Module.forRoot({ [name]: value })).toThrow(name);
+  });
+
+  it('forRootAsync() rejects invalid options at startup', async () => {
+    await expect(
+      Test.createTestingModule({
+        imports: [
+          Rfc9457Module.forRootAsync({
+            useFactory: () => ({ catchAllExceptions: 'false' as unknown as boolean }),
+          }),
+        ],
+      }).compile(),
+    ).rejects.toThrow('catchAllExceptions');
+  });
+
+  it('accepts valid, undefined and null values', () => {
+    expect(() =>
+      Rfc9457Module.forRoot({
+        typeBaseUri: undefined,
+        instanceStrategy: () => undefined,
+        validationStatuses: [400, 422],
+        catchAllExceptions: false,
+        exceptionMapper: null as unknown as undefined,
+      }),
+    ).not.toThrow();
+    for (const instanceStrategy of ['none', 'uuid', 'request-uri'] as const) {
+      expect(() => Rfc9457Module.forRoot({ instanceStrategy })).not.toThrow();
+    }
+  });
+});

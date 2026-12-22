@@ -1,15 +1,12 @@
 import { HttpException, Inject, Injectable, Logger } from '@nestjs/common';
 import * as http from 'node:http';
 import { randomUUID } from 'node:crypto';
-import {
-  ProblemDetail,
-  ProblemTypeMetadata,
-  Rfc9457ModuleOptions,
-  Rfc9457Request,
-} from './rfc9457.interfaces';
-import { PROBLEM_TYPE_METADATA_KEY, RFC9457_MODULE_OPTIONS } from './rfc9457.constants';
+import { ProblemDetail, Rfc9457ModuleOptions, Rfc9457Request } from './rfc9457.interfaces';
+import { RFC9457_MODULE_OPTIONS } from './rfc9457.constants';
 import { ProblemDetailException } from './problem-detail.exception';
 import { Rfc9457ValidationException } from './validation/rfc9457-validation.exception';
+import { isErrorStatus, readHttpError } from './utils/http-error';
+import { readProblemTypeMetadata } from './utils/problem-type-metadata';
 import { toSlug } from './utils/slug';
 
 /**
@@ -117,20 +114,20 @@ export class ProblemDetailsFactory {
     const claimedByMapper = result !== null;
 
     // Step 2: @ProblemType() decorator metadata
-    if (!result && exception != null && typeof exception === 'object') {
-      const constructor = exception.constructor;
-      if (constructor) {
-        const metadata = Reflect.getMetadata(PROBLEM_TYPE_METADATA_KEY, constructor) as
-          | ProblemTypeMetadata
-          | undefined;
-        if (metadata) {
-          result = { ...metadata };
-          // Metadata only carries type identity (type, title, status).
-          // detail is always derived from the exception at runtime.
-          const detail = this.extractDetail(exception);
-          if (detail !== undefined) {
-            result.detail = detail;
-          }
+    const metadata = claimedByMapper ? undefined : readProblemTypeMetadata(exception);
+    if (metadata) {
+      result = { ...metadata };
+      // Metadata only carries type identity (type, title, status).
+      // detail is always derived from the exception at runtime. A plain Error's
+      // message was not written for clients, so it is used only when the
+      // decorator declares the error to be the client's (4xx).
+      if (
+        exception instanceof HttpException ||
+        (isErrorStatus(metadata.status) && metadata.status < 500)
+      ) {
+        const detail = this.extractDetail(exception);
+        if (detail !== undefined) {
+          result.detail = detail;
         }
       }
     }
@@ -143,9 +140,14 @@ export class ProblemDetailsFactory {
       result = { ...result, ...exception.problem };
     }
 
-    // Step 4: Validation handling
+    // Step 4: Validation handling. Structured (Tier 2) errors combine with
+    // decorator metadata: the decorator names the problem type, the exception
+    // supplies the errors.
+    if (!claimedByMapper && exception instanceof Rfc9457ValidationException) {
+      result = { ...this.renderStructuredValidation(exception), ...result };
+    }
     if (!result) {
-      result = this.handleValidation(exception, request);
+      result = this.handleDefaultValidation(exception, request);
     }
 
     // Step 5: Default HttpException handling
@@ -163,14 +165,17 @@ export class ProblemDetailsFactory {
 
     // Step 6: Adapter-generated HTTP errors. Express's body parser (and other
     // middleware built on `http-errors`) and Fastify itself throw errors that
-    // carry a client-error status but do not extend HttpException. NestJS's own
-    // handler preserves their status, so the catch-all path must too, or an
-    // oversized body turns into a 500. Recognition requires http-errors'
-    // boolean `expose` flag or Fastify's `FST_` error code, so an arbitrary
-    // error that merely has a `statusCode` (e.g. an SDK reporting a downstream
-    // 404) stays an internal failure.
+    // carry a status but do not extend HttpException. NestJS's own handler
+    // preserves their status, so the catch-all path must too, or an oversized
+    // body turns into a 500.
     if (!result) {
-      result = this.handleHttpError(exception);
+      const httpError = readHttpError(exception);
+      if (httpError) {
+        result = { status: httpError.status };
+        if (httpError.message !== undefined) {
+          result.detail = httpError.message;
+        }
+      }
     }
 
     // Step 7: Unknown exception fallback
@@ -208,10 +213,13 @@ export class ProblemDetailsFactory {
     // Set advisory status in body
     result.status = httpStatus;
 
-    // Apply instance strategy
-    const instance = this.resolveInstance(request, exception);
-    if (instance !== undefined) {
-      result.instance = instance;
+    // Apply the instance strategy, unless the mapper or the throw site already
+    // identified this occurrence.
+    if (result.instance === undefined) {
+      const instance = this.resolveInstance(request, exception);
+      if (instance !== undefined) {
+        result.instance = instance;
+      }
     }
 
     // Production hardening: strip detail from server-error responses.
@@ -222,11 +230,6 @@ export class ProblemDetailsFactory {
     return { status: httpStatus, body: result };
   }
 
-  /** Library policy: problem documents are emitted for 400-599 only. */
-  private isErrorStatus(status: unknown): status is number {
-    return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599;
-  }
-
   private resolveStatus(result: ProblemDetail, exception: unknown): number {
     const rawFallback = exception instanceof HttpException ? exception.getStatus() : 500;
     // The fallback is clamped too: `new HttpException('moved', 302)` must not
@@ -234,11 +237,13 @@ export class ProblemDetailsFactory {
     // delegates such exceptions to Nest before they ever reach the factory, so
     // this only applies to direct factory calls, where returning *something*
     // is mandatory and 500 is the only honest answer.
-    const fallback = this.isErrorStatus(rawFallback) ? rawFallback : 500;
+    const fallback = isErrorStatus(rawFallback) ? rawFallback : 500;
 
-    if (typeof result.status === 'number') {
-      if (this.isErrorStatus(result.status)) {
-        return result.status;
+    // Untyped callers can supply anything here, a numeric string included.
+    const supplied: unknown = result.status;
+    if (supplied !== undefined && supplied !== null) {
+      if (isErrorStatus(supplied)) {
+        return supplied;
       }
       // A non-error status here is a configuration bug (mapper/decorator typo)
       // — surface it in logs and fall back rather than emit it. The fallback is
@@ -246,7 +251,7 @@ export class ProblemDetailsFactory {
       // rejected here; the warning therefore always reports a real substitution
       // and needs no "did it actually change?" guard.
       this.logger.warn(
-        `Ignoring supplied problem status ${String(result.status)}: problem details responses must use an error status (400-599); falling back to ${fallback}`,
+        `Ignoring supplied problem status ${JSON.stringify(supplied)}: problem details responses must use an error status (400-599); falling back to ${fallback}`,
       );
       return fallback;
     }
@@ -261,14 +266,18 @@ export class ProblemDetailsFactory {
     return fallback;
   }
 
+  /**
+   * True for anything that is already a URI reference rather than a bare slug:
+   * a URI with a scheme (RFC 3986: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )),
+   * or a relative reference that starts with `/`, `.`, `?` or `#`.
+   */
   private isUriReference(value: string): boolean {
-    // Matches any URI with a scheme (RFC 3986: scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ))
-    return /^[a-zA-Z][a-zA-Z0-9+\-.]*:/.test(value);
+    return /^(?:[a-zA-Z][a-zA-Z0-9+\-.]*:|[/.?#])/.test(value);
   }
 
   private normalizeType(result: ProblemDetail, status: number): string {
     if (result.type) {
-      // Already a full URI reference (https://, urn:, about:, mailto:, etc.) — pass through
+      // Already a URI reference (https://, urn:, about:, /problems/x, etc.) — pass through
       if (this.isUriReference(result.type)) {
         return result.type;
       }
@@ -334,20 +343,32 @@ export class ProblemDetailsFactory {
     return detail;
   }
 
+  /**
+   * True when `text` only repeats the status phrase. Case is ignored because
+   * Nest's phrases can differ from Node's (418: "I'm a teapot" vs "I'm a
+   * Teapot"), and Nest shortens the 421 phrase to "Misdirected".
+   */
+  private isStatusPhrase(text: string, status: number): boolean {
+    const normalized = text.toLowerCase();
+    return (
+      normalized === http.STATUS_CODES[status]?.toLowerCase() ||
+      (status === 421 && normalized === 'misdirected')
+    );
+  }
+
   private extractDetail(exception: unknown): string | undefined {
     if (exception instanceof HttpException) {
       const response = exception.getResponse();
       const status = exception.getStatus();
-      const defaultPhrase = http.STATUS_CODES[status];
 
       if (typeof response === 'string') {
         // Omit if it's just the default HTTP status phrase (boilerplate)
-        return response === defaultPhrase ? undefined : response;
+        return this.isStatusPhrase(response, status) ? undefined : response;
       }
       if (typeof response === 'object' && response !== null) {
         const msg = (response as { message?: unknown }).message;
         if (typeof msg === 'string' && msg.length > 0) {
-          return msg === defaultPhrase ? undefined : msg;
+          return this.isStatusPhrase(msg, status) ? undefined : msg;
         }
         if (
           Array.isArray(msg) &&
@@ -356,7 +377,7 @@ export class ProblemDetailsFactory {
         ) {
           const joined = msg.join('; ');
           // Same boilerplate suppression as the string branch above
-          return joined === defaultPhrase ? undefined : joined;
+          return this.isStatusPhrase(joined, status) ? undefined : joined;
         }
       }
       return undefined;
@@ -367,58 +388,34 @@ export class ProblemDetailsFactory {
     return undefined;
   }
 
-  private handleHttpError(exception: unknown): ProblemDetail | null {
-    if (typeof exception !== 'object' || exception === null) return null;
-    const { statusCode, expose, code, message } = exception as Record<string, unknown>;
-    if (!this.isErrorStatus(statusCode)) return null;
-
-    let exposeMessage: boolean;
-    if (typeof expose === 'boolean') {
-      // http-errors: `expose` is its own verdict on whether the message is
-      // client-safe (true for 4xx, false for 5xx by default).
-      exposeMessage = expose;
-    } else if (typeof code === 'string' && code.startsWith('FST_')) {
-      // @fastify/error (e.g. FST_ERR_CTP_BODY_TOO_LARGE, which NestJS 10 on
-      // Fastify 4 passes through unwrapped). Fastify's own handler sends 4xx
-      // messages to the client; apply the same rule.
-      exposeMessage = statusCode < 500;
-    } else {
-      return null;
+  /** Tier 2: renders the structured errors of an Rfc9457ValidationException. */
+  private renderStructuredValidation(exception: Rfc9457ValidationException): ProblemDetail {
+    const status = exception.getStatus();
+    const path = new WeakSet<object>();
+    // `unknown[]` is compile-time only; untyped callers can construct the
+    // exception with anything. Keep the response (and its status) intact
+    // and surface the mistake in the log instead of throwing mid-filter.
+    let validationErrors: unknown[] = exception.validationErrors;
+    if (!Array.isArray(validationErrors)) {
+      this.logger.warn(
+        `Rfc9457ValidationException.validationErrors is not an array (got ${validationErrors === null ? 'null' : typeof validationErrors}); rendering an empty errors list`,
+      );
+      validationErrors = [];
     }
-
-    const result: ProblemDetail = { status: statusCode };
-    if (exposeMessage && typeof message === 'string' && message.length > 0) {
-      result.detail = message;
-    }
-    return result;
+    return {
+      status,
+      title: http.STATUS_CODES[status] || 'Unknown Error',
+      detail: 'Request validation failed',
+      errors: validationErrors
+        .map((err) => this.flattenValidationError(err, path))
+        .filter((err): err is Record<string, unknown> => err !== null),
+    };
   }
 
-  private handleValidation(exception: unknown, request: Rfc9457Request): ProblemDetail | null {
-    // Tier 2: Rfc9457ValidationException — safe to use instanceof since the class
-    // no longer imports class-validator at runtime (validationErrors is unknown[]).
-    if (exception instanceof Rfc9457ValidationException) {
-      const status = exception.getStatus();
-      const path = new WeakSet<object>();
-      // `unknown[]` is compile-time only; untyped callers can construct the
-      // exception with anything. Keep the response (and its status) intact
-      // and surface the mistake in the log instead of throwing mid-filter.
-      let validationErrors: unknown[] = exception.validationErrors;
-      if (!Array.isArray(validationErrors)) {
-        this.logger.warn(
-          `Rfc9457ValidationException.validationErrors is not an array (got ${validationErrors === null ? 'null' : typeof validationErrors}); rendering an empty errors list`,
-        );
-        validationErrors = [];
-      }
-      return {
-        status,
-        title: http.STATUS_CODES[status] || 'Unknown Error',
-        detail: 'Request validation failed',
-        errors: validationErrors
-          .map((err) => this.flattenValidationError(err, path))
-          .filter((err): err is Record<string, unknown> => err !== null),
-      };
-    }
-
+  private handleDefaultValidation(
+    exception: unknown,
+    request: Rfc9457Request,
+  ): ProblemDetail | null {
     // Tier 1: NestJS ValidationPipe default output — an HttpException whose
     // response has the { message: string[], error: <status phrase> } shape
     // ValidationPipe produces. Detection is restricted to the configured
@@ -470,15 +467,8 @@ export class ProblemDetailsFactory {
     const response = exception.getResponse();
     if (typeof response !== 'object' || response === null) return false;
     const resp = response as { error?: unknown; message?: unknown };
-    // ValidationPipe sets `error` to the HTTP status phrase for the chosen
-    // status. The comparison is case-insensitive because Nest's phrases can
-    // differ from Node's in casing (418: "I'm a teapot" vs "I'm a Teapot").
-    const phrase = http.STATUS_CODES[status];
-    if (
-      typeof resp.error !== 'string' ||
-      typeof phrase !== 'string' ||
-      resp.error.toLowerCase() !== phrase.toLowerCase()
-    ) {
+    // ValidationPipe sets `error` to the HTTP status phrase for the chosen status.
+    if (typeof resp.error !== 'string' || !this.isStatusPhrase(resp.error, status)) {
       return false;
     }
     const msg = resp.message;

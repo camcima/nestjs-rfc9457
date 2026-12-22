@@ -24,7 +24,7 @@
     "CHANGELOG.md",
     "dist",
     "src",
-    "!dist/.tsbuildinfo"
+    "!dist/**/*.tsbuildinfo"
   ],
   "sideEffects": false,
   "main": "dist/index.js",

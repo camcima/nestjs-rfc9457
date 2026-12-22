@@ -1,6 +1,11 @@
-import { Controller, Get, INestApplication, Module } from '@nestjs/common';
+import { Controller, Get, INestApplication, Module, Type } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
-import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import {
+  ApiBadRequestResponse,
+  ApiProperty,
+  DocumentBuilder,
+  SwaggerModule,
+} from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import { applyProblemDetailResponses } from '../../../src/swagger/apply-problem-detail-responses';
 
@@ -308,5 +313,55 @@ describe('applyProblemDetailResponses', () => {
         await appB.close();
       }
     });
+  });
+});
+
+describe('controllers with existing class-level responses', () => {
+  async function documentFor(controllers: Type<unknown>[]) {
+    @Module({ imports: [DiscoveryModule], controllers })
+    class TestModule {}
+    const moduleRef = await Test.createTestingModule({ imports: [TestModule] }).compile();
+    const app = moduleRef.createNestApplication();
+    await app.init();
+    applyProblemDetailResponses(app);
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
+    await app.close();
+    return document;
+  }
+
+  it('keeps the response the author documented and adds the missing ones', async () => {
+    class MyError {
+      @ApiProperty({ type: 'string' })
+      code!: string;
+    }
+    @ApiBadRequestResponse({ description: 'mine', type: MyError })
+    @Controller('own')
+    class OwnController {
+      @Get()
+      index() {
+        return 'ok';
+      }
+    }
+    const responses: any = (await documentFor([OwnController])).paths['/own'].get?.responses;
+    expect(responses['400'].description).toBe('mine');
+    expect(responses['400'].content['application/json'].schema.$ref).toContain('MyError');
+    expect(getResponseContent(responses, '400')).toBeUndefined();
+    expect(getResponseContent(responses, '500')).toBeDefined();
+  });
+
+  it('does not duplicate descriptions on an inherited controller', async () => {
+    @Controller('base')
+    class BaseController {
+      @Get()
+      index() {
+        return 'ok';
+      }
+    }
+    @Controller('sub')
+    class SubController extends BaseController {}
+    const document = await documentFor([BaseController, SubController]);
+    const responses: any = document.paths['/sub'].get?.responses;
+    expect(responses['400'].description).toBe('Bad Request');
+    expect(getResponseContent(responses, '400')).toBeDefined();
   });
 });

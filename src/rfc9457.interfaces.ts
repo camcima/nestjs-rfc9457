@@ -15,7 +15,7 @@ export interface Rfc9457Request {
    * routers and path-mounted middleware mutate `url` relative to the mount
    * point, so `originalUrl` is the stable client-facing path. The
    * `'request-uri'` instance strategy prefers it when present and falls back
-   * to `url` (Fastify does not define it, and there `url` is already stable).
+   * to `url`. On Fastify the two are the same unless the URL was rewritten.
    */
   originalUrl?: string;
 }
@@ -75,7 +75,10 @@ export interface Rfc9457ModuleOptions {
    * When true, the `detail` member is stripped from every problem response
    * with a 5xx status, regardless of its source (HttpException message,
    * mapper result, or decorator metadata). Blunt by design: a production
-   * hardening switch guaranteeing no internal error text reaches clients.
+   * hardening switch for exception messages. It does not touch `title` or
+   * extension members, which are sent as supplied. Unless `onProblem` is set,
+   * the exception behind an affected response is logged at error level, so the
+   * removed text is not lost.
    *
    * Default: false — matching NestJS semantics, where an explicit
    * `HttpException` message is client-facing by design.
@@ -97,6 +100,8 @@ export interface Rfc9457ModuleOptions {
   /**
    * Called when a non-`HttpException` reaches the filter's catch-all branch
    * (i.e. `catchAllExceptions: true` AND the `exceptionMapper` returned `null`).
+   * Not called for a 4xx raised by the HTTP adapter itself (e.g. a 413 from the
+   * body parser): any client can cause those, so they are logged at debug level.
    *
    * If not provided, the filter logs the exception via NestJS's built-in
    * `Logger` (context `Rfc9457ExceptionFilter`) at error level. Provide this
@@ -120,6 +125,22 @@ export interface Rfc9457ModuleOptions {
     problem: Readonly<ProblemDetail>,
   ) => void;
   /**
+   * Called once for every problem response the filter is about to send, whatever
+   * its source: an `HttpException`, a mapped exception, or an unhandled one (in
+   * which case `onUnhandled` runs too). Use it for metrics and logging that must
+   * cover all errors, e.g. to record `problem.instance` next to the stack trace.
+   *
+   * Observability only: a throw or rejection is contained and logged, and the
+   * result is not awaited. `problem` is the object the response is serialized
+   * from, hence `Readonly`. Not called when the response was already committed,
+   * or when the filter itself failed (both are logged).
+   */
+  onProblem?: (
+    problem: Readonly<ProblemDetail>,
+    exception: unknown,
+    request: Rfc9457Request,
+  ) => void;
+  /**
    * Supplies transport response headers that accompany a problem response —
    * `Retry-After` on 429/503, `WWW-Authenticate` on 401, and similar status
    * companions that belong in the header block rather than the body.
@@ -128,8 +149,9 @@ export interface Rfc9457ModuleOptions {
    * `Readonly` for the same reason as in `onUnhandled`), the originating
    * exception, and the request. Return `undefined` (or an empty
    * object) to add nothing. Header names are passed to the HTTP adapter
-   * verbatim. `Content-Type` is reserved by the library and cannot be
-   * overridden here.
+   * verbatim. `Content-Type` and the headers that frame the body
+   * (`Content-Length`, `Content-Encoding`, `Transfer-Encoding`, `Trailer`) are
+   * reserved by the library and cannot be set here.
    *
    * Headers carried by a {@link ProblemDetailException} are applied first;
    * whatever this callback returns is merged over them, so a global policy

@@ -8,15 +8,17 @@ import {
   Rfc9457ModuleOptions,
   Rfc9457OptionsFactory,
 } from './rfc9457.interfaces';
+import { validateOptions } from './utils/validate-options';
 
 /**
  * Nest injects a factory's result verbatim, so a factory resolving to
  * `undefined`/`null` (e.g. `config.get('rfc9457')!` with the key absent) would
  * otherwise reach the filter and break every error response at the first
- * option read. Treat it as "no options", like `forRoot()` does.
+ * option read. Treat it as "no options", like `forRoot()` does. Anything else
+ * is validated, so a malformed option fails at startup.
  */
 function normalizeOptions(options: Rfc9457ModuleOptions | null | undefined): Rfc9457ModuleOptions {
-  return options ?? {};
+  return validateOptions(options ?? {});
 }
 
 async function createOptionsFromFactory(
@@ -34,7 +36,7 @@ export class Rfc9457Module {
       providers: [
         {
           provide: RFC9457_MODULE_OPTIONS,
-          useValue: options ?? {},
+          useValue: normalizeOptions(options),
         },
         ProblemDetailsFactory,
         Rfc9457ExceptionFilter,

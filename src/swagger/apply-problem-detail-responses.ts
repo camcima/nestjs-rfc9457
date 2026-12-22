@@ -39,22 +39,28 @@ export interface ApplyProblemDetailResponsesOptions {
 }
 
 /**
- * Tracks which statuses have already been applied to each controller class,
- * making repeated invocations (lazy document factories, hot reload, multiple
- * SwaggerModule.setup calls) idempotent. Per status, the first call's options
- * win. WeakMap-keyed by the controller constructor so reloaded module graphs
- * with fresh classes are documented anew while stale classes can be collected.
- *
- * Deliberately keyed by class rather than by application, even though two Nest
- * apps in one process can share controller classes. `@ApiResponse` stores its
- * metadata *on the class*, which both apps then read, so per-application
- * options are not representable: applying twice does not give each app its own
- * view, it appends a second response object to the shared class and
- * @nestjs/swagger merges the two into one entry with a doubled description
- * ("Bad Request\n\nBad Request"). First-wins is therefore the only coherent
- * policy — see the caveat in the JSDoc of applyProblemDetailResponses.
+ * Where `@ApiResponse` stores a class's responses, keyed by status. The key is
+ * internal to @nestjs/swagger but has been stable across every supported major;
+ * the idempotency tests fail if it ever changes.
  */
-const appliedStatuses = new WeakMap<object, Set<number>>();
+const API_RESPONSE_METADATA_KEY = 'swagger/apiResponse';
+
+/**
+ * Statuses the controller already documents: by an earlier call, by the
+ * author's own class-level `@ApiResponse()`, or by a base controller. Applying
+ * one of these again would not replace it: @nestjs/swagger merges both entries
+ * into one with a doubled description ("Bad Request\n\nBad Request") and the
+ * later schema. The metadata lives on the class, so two applications sharing a
+ * controller class also share its documentation; see the caveat in the JSDoc of
+ * applyProblemDetailResponses.
+ */
+function documentedStatuses(metatype: object): Record<string, unknown> {
+  return (
+    (Reflect.getMetadata(API_RESPONSE_METADATA_KEY, metatype) as
+      | Record<string, unknown>
+      | undefined) ?? {}
+  );
+}
 
 /**
  * Programmatically applies `@ApiResponse` decorators for RFC 9457 Problem Details
@@ -68,6 +74,9 @@ const appliedStatuses = new WeakMap<object, Set<number>>();
  * once (lazy document factories invoked repeatedly, hot reload, multiple
  * `SwaggerModule.setup()` calls) — for a given controller and status, only the
  * first call's options are applied.
+ *
+ * A status the controller class already documents, through its own or an
+ * inherited `@ApiResponse()`, is left as the author wrote it.
  *
  * Granularity is per controller, not per route: every route on a documented
  * controller receives every configured status. Use the `filter` option to skip
@@ -118,17 +127,12 @@ export function applyProblemDetailResponses(
     if (!controller.metatype) continue;
     if (options?.filter && !options.filter(controller)) continue;
 
-    let applied = appliedStatuses.get(controller.metatype);
-    if (!applied) {
-      applied = new Set<number>();
-      appliedStatuses.set(controller.metatype, applied);
-      ApiExtraModels(ProblemDetailDto, ValidationProblemDetailDto)(controller.metatype);
-    }
+    const documented = documentedStatuses(controller.metatype);
+    const missing = [...new Set(statuses)].filter((status) => !(status in documented));
+    if (missing.length === 0) continue;
+    ApiExtraModels(ProblemDetailDto, ValidationProblemDetailDto)(controller.metatype);
 
-    for (const status of statuses) {
-      if (applied.has(status)) continue;
-      applied.add(status);
-
+    for (const status of missing) {
       const dtoClass = validationStatuses.has(status)
         ? ValidationProblemDetailDto
         : ProblemDetailDto;
