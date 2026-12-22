@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.0](https://github.com/camcima/nestjs-rfc9457/compare/v0.8.1...v0.9.0) (2026-12-22)
+
+### ⚠ BREAKING CHANGES
+
+* validate options at startup, keep supplied instance, hide decorated 5xx messages ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194))
+
+### Bug Fixes
+
+* validate options at startup, keep supplied instance, hide decorated 5xx messages ([#194](https://github.com/camcima/nestjs-rfc9457/issues/194)) ([571489c](https://github.com/camcima/nestjs-rfc9457/commit/571489ca8cf726919866d76dd7cf6b0de8dbd745))
+
 All notable changes to this project are documented here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
