@@ -24,6 +24,7 @@ Read the user's signals and apply only the matching rows. Don't volunteer steps 
 | Project uses `@nestjs/swagger` (look for `SwaggerModule.setup`)                 | offer Swagger integration — see "Swagger" below                                                      |
 | Wants non-HTTP throwables (DB errors, plain `Error`) to also be Problem Details | `catchAllExceptions: true`                                                                           |
 | Mentions Sentry / Datadog / structured logging for unhandled errors             | `onUnhandled` callback — **observability only, cannot change the response**                          |
+| Wants every error response logged or counted, including deliberate 5xx          | `onProblem` callback — also **observability only**                                                   |
 | User has domain exception classes (e.g. `OrderNotFoundException`)               | decorate them with `@ProblemType({ type, title, status })`                                           |
 | Config comes from `ConfigService` / env vars                                    | use `forRootAsync({ useFactory })`                                                                   |
 
@@ -85,7 +86,8 @@ All Swagger exports live under the `/swagger` subpath so projects without `@nest
 - **Never** add a second `ValidationPipe` for Tier 2 — modify the existing one in place.
 - `onUnhandled` is observability-only. The 500 Problem Details still goes out regardless. To **replace** the response, use `exceptionMapper` instead.
 - `@ProblemType()` on a child class is a **full override**, not a merge. Apply it only when you genuinely want different `type`/`title`/`status` than the parent.
-- `@ProblemType()` on a plain `Error` (non-`HttpException`) only takes effect when `catchAllExceptions: true` is set.
+- `@ProblemType()` on a plain `Error` (non-`HttpException`) only takes effect when `catchAllExceptions: true` is set. Its message is sent as `detail` only when the decorator declares a 4xx `status`.
+- Boolean options from `ConfigService` arrive as strings. Convert them (`config.get('X') === 'true'`); a string is rejected at startup.
 - Tier 2 (structured) errors **bypass** `validationExceptionMapper`. If both are configured, the mapper is silently unused for class-validator errors.
 
 ## When done

@@ -13,9 +13,13 @@ export interface ProblemDetailExceptionOptions {
    * Transport response headers to send alongside this problem — e.g.
    * `{ 'Retry-After': '60' }` on a 429, or `{ 'WWW-Authenticate': 'Bearer' }`
    * on a 401. Applied by the exception filter before the body is written;
-   * `Content-Type` is reserved by the library and cannot be overridden.
+   * `Content-Type` and the body-framing headers are reserved by the library.
    */
   headers?: Record<string, string>;
+  /**
+   * The underlying error, for logs and error trackers. Never sent to the client.
+   */
+  cause?: unknown;
 }
 
 /**
@@ -58,8 +62,13 @@ export class ProblemDetailException extends HttpException {
     // response. It is shallow: nested values (an extension member holding an
     // object) are still the caller's, and mutating them is the caller's call.
     const snapshot = { ...problem };
-    super(snapshot, ProblemDetailException.validateStatus(problem?.status));
+    super(snapshot, ProblemDetailException.validateStatus(problem?.status), {
+      cause: options?.cause,
+    });
     this.problem = snapshot;
+    // HttpException would derive a generic message from the class name, making
+    // unrelated problems indistinguishable in logs and error trackers.
+    this.message = snapshot.detail || snapshot.title || this.message;
     if (options?.headers) {
       this.headers = { ...options.headers };
     }

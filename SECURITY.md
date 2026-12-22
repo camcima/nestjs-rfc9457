@@ -35,19 +35,22 @@ Two behaviors are intentional and not vulnerabilities on their own:
 
 - An explicit `HttpException` message is client-facing by design, matching NestJS
   semantics. Set [`suppress5xxDetail: true`](README.md#suppress5xxdetail) to strip
-  `detail` from every 5xx response.
+  `detail` from every 5xx response. It leaves `title` and extension members alone.
 - `exceptionMapper`, `validationExceptionMapper`, `responseHeaders`, a custom
   `instanceStrategy`, and `ProblemDetailException` bodies are application-supplied.
   Whatever they place in the response is emitted as written; sanitizing that data
   is the application's responsibility.
 
-Unhandled non-`HttpException` throwables never contribute their message to the
-response body — if you find a path where one does, that is a bug worth reporting.
+Other throwables never contribute their message to a 5xx response body — if you
+find a path where one does, that is a bug worth reporting. Their message is sent
+only with a 4xx status, in two cases: the class is decorated with a 4xx
+`@ProblemType()` status, or the value is a recognized HTTP error raised by the
+adapter or middleware (e.g. a 413 from the body parser).
 
 ## Supply chain
 
 The library ships **zero runtime dependencies**. CI runs CodeQL and OSV-Scanner on
-every push and pull request, and gitleaks scans for secrets before push.
+every push and pull request, and gitleaks scans for secrets in CI and before push.
 OSV-Scanner checks the whole lockfile, development tooling included, and fails
 the build on any advisory; one that has been reviewed and cannot be fixed yet is
 ignored individually in `osv-scanner.toml`, with a reason and an expiry date.

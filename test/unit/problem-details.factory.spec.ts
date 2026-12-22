@@ -9,6 +9,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import * as nestCommon from '@nestjs/common';
 import { ProblemDetailsFactory } from '../../src/problem-details.factory';
 import { Rfc9457ModuleOptions } from '../../src/rfc9457.interfaces';
 import type { MockInstance } from 'vitest';
@@ -572,7 +573,7 @@ describe('ProblemDetailsFactory', () => {
       expect(status).toBe(418);
     });
 
-    it('derives detail from message for @ProblemType-decorated plain Error', () => {
+    it('omits the message of a @ProblemType-decorated plain Error at a 5xx status', () => {
       @ProblemType({ type: 'https://example.com/db-error', title: 'DB Error', status: 503 })
       class DbError extends Error {
         constructor() {
@@ -582,7 +583,7 @@ describe('ProblemDetailsFactory', () => {
       const factory = createFactory({ catchAllExceptions: true });
       const { status, body } = factory.create(new DbError(), mockRequest);
       expect(status).toBe(503);
-      expect(body.detail).toBe('connection refused');
+      expect(body.detail).toBeUndefined();
     });
   });
 
@@ -1428,5 +1429,171 @@ describe('ProblemDetailsFactory', () => {
       expect(() => JSON.stringify(body)).not.toThrow();
       expect(body.errors).toEqual([{ property: 'parent', children: [{ property: 'child' }] }]);
     });
+  });
+});
+
+describe('decorated plain Error detail', () => {
+  const secret = 'connect ECONNREFUSED 10.0.0.5:5432 user=admin';
+
+  it('never exposes the message at a 5xx status', () => {
+    @ProblemType({ type: 'https://example.com/db', title: 'Database Error' })
+    class DbError extends Error {}
+    @ProblemType({ type: 'https://example.com/db', status: 503 })
+    class DbUnavailableError extends Error {}
+
+    for (const error of [new DbError(secret), new DbUnavailableError(secret)]) {
+      const { status, body } = createFactory({ catchAllExceptions: true }).create(
+        error,
+        mockRequest,
+      );
+      expect(status).toBeGreaterThanOrEqual(500);
+      expect(body.type).toBe('https://example.com/db');
+      expect(JSON.stringify(body)).not.toContain('ECONNREFUSED');
+    }
+  });
+
+  it('hides the message when an invalid declared status falls back to 500', () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementationOnce(() => undefined);
+    @ProblemType({ status: 200 })
+    class Misdeclared extends Error {}
+    const { status, body } = createFactory().create(new Misdeclared(secret), mockRequest);
+    expect(status).toBe(500);
+    expect(body.detail).toBeUndefined();
+  });
+
+  it('keeps the message when the decorator declares a 4xx status', () => {
+    @ProblemType({ title: 'Order Locked', status: 409 })
+    class OrderLockedError extends Error {}
+    const factory = createFactory();
+    expect(factory.create(new OrderLockedError('Order 7 is locked'), mockRequest).body.detail).toBe(
+      'Order 7 is locked',
+    );
+    expect(factory.create(new OrderLockedError(''), mockRequest).body.detail).toBeUndefined();
+  });
+
+  it('omits detail for a decorated non-Error value at a 4xx status', () => {
+    @ProblemType({ title: 'Conflict', status: 409 })
+    class Conflict {}
+    const { status, body } = createFactory().create(new Conflict(), mockRequest);
+    expect(status).toBe(409);
+    expect(body.detail).toBeUndefined();
+  });
+
+  it('tolerates a thrown object whose constructor property is not a function', () => {
+    const { status } = createFactory().create({ constructor: 'nope' }, mockRequest);
+    expect(status).toBe(500);
+  });
+});
+
+describe('@ProblemType on a Tier 2 validation exception', () => {
+  it('combines the declared identity with the structured errors', () => {
+    @ProblemType({ type: 'https://example.com/validation', title: 'Invalid Request' })
+    class MyValidationException extends Rfc9457ValidationException {}
+    const errors = [{ property: 'email', constraints: { isEmail: 'email must be an email' } }];
+
+    const { status, body } = createFactory().create(
+      new MyValidationException(errors, 422),
+      mockRequest,
+    );
+    expect(status).toBe(422);
+    expect(body).toEqual({
+      type: 'https://example.com/validation',
+      title: 'Invalid Request',
+      status: 422,
+      detail: 'Request validation failed',
+      errors,
+    });
+  });
+});
+
+describe('supplied instance', () => {
+  it('is kept instead of being replaced by the strategy', () => {
+    const factory = createFactory({
+      instanceStrategy: 'uuid',
+      exceptionMapper: () => ({ status: 409, instance: '/orders/7/conflict' }),
+    });
+    expect(factory.create(new Error('x'), mockRequest).body.instance).toBe('/orders/7/conflict');
+  });
+});
+
+describe('relative type references', () => {
+  it.each(['/problems/conflict', '//example.com/p', './conflict', '#conflict', '?p=conflict'])(
+    'passes %s through instead of expanding it as a slug',
+    (type) => {
+      const factory = createFactory({
+        typeBaseUri: 'https://api.example.com/problems',
+        exceptionMapper: () => ({ type, status: 409 }),
+      });
+      expect(factory.create(new Error('x'), mockRequest).body.type).toBe(type);
+    },
+  );
+});
+
+describe('HTTP errors recognized by the default NestJS handler', () => {
+  class FastifyError extends Error {
+    code = 'MY_CODE';
+    constructor(readonly statusCode: number) {
+      super('custom');
+    }
+  }
+
+  it('preserves a FastifyError whose code has no FST_ prefix', () => {
+    const { status, body } = createFactory().create(new FastifyError(429), mockRequest);
+    expect(status).toBe(429);
+    expect(body.detail).toBe('custom');
+  });
+
+  it('preserves a thrown non-Error object with a status code and message', () => {
+    const { status, body } = createFactory().create(
+      { statusCode: 429, message: 'slow down' },
+      mockRequest,
+    );
+    expect(status).toBe(429);
+    expect(body.detail).toBe('slow down');
+  });
+
+  it('omits their messages at a 5xx status', () => {
+    for (const thrown of [new FastifyError(503), { statusCode: 503, message: 'db down' }]) {
+      const { status, body } = createFactory().create(thrown, mockRequest);
+      expect(status).toBe(503);
+      expect(body.detail).toBeUndefined();
+    }
+  });
+
+  it('ignores a thrown object without a message', () => {
+    expect(createFactory().create({ statusCode: 429 }, mockRequest).status).toBe(500);
+    expect(createFactory().create({ statusCode: 429, message: '' }, mockRequest).status).toBe(500);
+  });
+});
+
+describe('non-numeric supplied status', () => {
+  it('warns and falls back', () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const factory = createFactory({
+        exceptionMapper: () => ({ status: '404' as unknown as number }),
+      });
+      expect(factory.create(new Error('x'), mockRequest).status).toBe(500);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('404'));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('boilerplate detail', () => {
+  it('is omitted for every built-in NestJS exception thrown without a message', () => {
+    const builtIns = Object.entries(nestCommon as Record<string, unknown>).filter(
+      (entry): entry is [string, new () => HttpException] =>
+        entry[0] !== 'HttpException' &&
+        typeof entry[1] === 'function' &&
+        entry[1].prototype instanceof HttpException,
+    );
+    expect(builtIns.length).toBeGreaterThan(15);
+    const withDetail = builtIns.filter(
+      ([, Exception]) =>
+        createFactory().create(new Exception(), mockRequest).body.detail !== undefined,
+    );
+    expect(withDetail.map(([name]) => name)).toEqual([]);
   });
 });

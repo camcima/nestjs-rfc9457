@@ -7,7 +7,6 @@
 <br>
 
 [![CI](https://github.com/camcima/nestjs-rfc9457/actions/workflows/ci.yml/badge.svg)](https://github.com/camcima/nestjs-rfc9457/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/camcima/nestjs-rfc9457/actions/workflows/codeql.yml/badge.svg)](https://github.com/camcima/nestjs-rfc9457/actions/workflows/codeql.yml)
 [![codecov](https://codecov.io/gh/camcima/nestjs-rfc9457/graph/badge.svg)](https://codecov.io/gh/camcima/nestjs-rfc9457)
 [![npm version](https://img.shields.io/npm/v/@camcima/nestjs-rfc9457)](https://www.npmjs.com/package/@camcima/nestjs-rfc9457)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -237,6 +236,8 @@ A `NotFoundException` (404) becomes:
 }
 ```
 
+A `type` you supply yourself is expanded the same way when it is a bare slug (`'out-of-stock'`). Anything that is already a URI reference — with a scheme, or starting with `/`, `.`, `?` or `#` — is sent as written.
+
 Slug derivation uses the HTTP status phrase from Node's built-in `http.STATUS_CODES`:
 
 - `"Not Found"` → `not-found`
@@ -285,8 +286,8 @@ the query string, use a custom callback that returns `request.url`.
 Express's `originalUrl` is preferred when present. Inside a mounted router
 Express rewrites `req.url` relative to the mount point, so a handler mounted at
 `/api` would otherwise report `instance: "/users/42"` for a request the client
-sent to `/api/users/42`. Fastify does not define `originalUrl` and its `url` is
-already the full path, so nothing changes there.
+sent to `/api/users/42`. On Fastify the two are the same unless the URL was
+rewritten.
 
 **`'uuid'`** — generates a `urn:uuid:<v4>` per occurrence:
 
@@ -306,6 +307,8 @@ Rfc9457Module.forRoot({
 ```
 
 Return `undefined` from a custom callback to omit `instance` for that occurrence.
+
+The strategy only fills in a missing `instance`: one supplied by an `exceptionMapper` or a `ProblemDetailException` is kept.
 
 The `request` parameter implements `Rfc9457Request`:
 
@@ -332,21 +335,19 @@ instanceStrategy: (request) => {
 
 **Type**: `boolean` | **Default**: `false`
 
-When `false` (default), exceptions that are not `HttpException` instances are passed to NestJS's default error handling via `super.catch()`. When `true`, any throwable — including plain `Error` objects and non-HTTP exceptions — is caught and produces a generic 500 Problem Details response. Internal error information is never exposed in the response body.
+When `false` (default), exceptions that are not `HttpException` instances are passed to NestJS's default error handling via `super.catch()`. When `true`, any throwable — including plain `Error` objects and non-HTTP exceptions — is caught and produces a generic 500 Problem Details response. The message of such an exception is never exposed in a 5xx response body.
 
-Errors raised by the HTTP adapter itself keep their own status (e.g. a 413 for an oversized body), matching NestJS's default handling. Two kinds are recognized by their `statusCode` plus a marker: errors built by the [`http-errors`](https://www.npmjs.com/package/http-errors) package, which Express's body parser throws, carry a boolean `expose`; Fastify's own errors carry an `FST_` code. The message becomes `detail` only for client errors (for `http-errors`, only when `expose` is `true`). Other errors that merely carry a `statusCode` still produce a 500.
+Errors raised by the HTTP adapter itself keep their own status (e.g. a 413 for an oversized body), matching NestJS's default handling. Three kinds are recognized by their `statusCode` plus a marker: errors built by the [`http-errors`](https://www.npmjs.com/package/http-errors) package, which Express's body parser throws, carry a boolean `expose`; Fastify's own errors are `FastifyError` instances or carry an `FST_` code; and a thrown value that is not an `Error` carries a `message`. The message becomes `detail` only for client errors (for `http-errors`, only when `expose` is `true`). An `Error` that merely carries a `statusCode` still produces a 500.
 
-```typescript
-Rfc9457Module.forRoot({ catchAllExceptions: true });
-```
-
-**Observability:** when this branch fires (a non-`HttpException` reaches the filter and no `exceptionMapper` claims it), the library logs the exception at `error` level via NestJS's built-in `Logger` (context `Rfc9457ExceptionFilter`) before sending the generic 500. This keeps unexpected throwables visible in server logs even though the response body is intentionally bland. To redirect or replace this logging, use the [`onUnhandled`](#onunhandled) callback described below.
+**Observability:** when this branch fires (a non-`HttpException` reaches the filter and no `exceptionMapper` claims it), the library logs the exception at `error` level via NestJS's built-in `Logger` (context `Rfc9457ExceptionFilter`) before sending the generic 500. This keeps unexpected throwables visible in server logs even though the response body is intentionally bland. To redirect or replace this logging, use the [`onUnhandled`](#onunhandled) callback described below. A 4xx raised by the HTTP adapter itself is logged at `debug` level instead, because any client can cause one at will.
 
 ### `suppress5xxDetail`
 
 **Type**: `boolean` | **Default**: `false`
 
-When `true`, the `detail` member is stripped from every problem response with a 5xx status, regardless of its source — an `HttpException` message, an `exceptionMapper` result, or `@ProblemType()` metadata. This is intentionally blunt: it is an opt-in production-hardening switch guaranteeing that no internal error text reaches clients on a server error, rather than a fine-grained per-field filter.
+When `true`, the `detail` member is stripped from every problem response with a 5xx status, regardless of its source — an `HttpException` message, an `exceptionMapper` result, or `@ProblemType()` metadata. This is intentionally blunt: it is an opt-in production-hardening switch for exception messages, rather than a fine-grained per-field filter. It does not touch `title` or extension members, so keep internal text out of those.
+
+So that the removed text is not lost, the exception behind each affected response is logged at `error` level, with its `instance` when there is one. Set [`onProblem`](#onproblem) to replace that logging.
 
 ```typescript
 Rfc9457Module.forRoot({ suppress5xxDetail: true });
@@ -393,7 +394,7 @@ If you call `ProblemDetailsFactory` directly, rule 2 does not apply — the fact
 
 **Type**: `(exception: unknown, request: Rfc9457Request, problem: Readonly<ProblemDetail>) => void` | **Default**: built-in `Logger.error(...)` (context `Rfc9457ExceptionFilter`)
 
-Called when a non-`HttpException` reaches the catch-all branch (i.e. `catchAllExceptions: true` AND the `exceptionMapper` returned `null`). Use this to send unhandled exceptions to a structured sink (Sentry, Datadog, a custom pino child logger) or to suppress the default log entirely.
+Called when a non-`HttpException` reaches the catch-all branch (i.e. `catchAllExceptions: true` AND the `exceptionMapper` returned `null`). It is not called for a 4xx raised by the HTTP adapter itself (e.g. a 413 from the body parser). Use this to send unhandled exceptions to a structured sink (Sentry, Datadog, a custom pino child logger) or to suppress the default log entirely.
 
 ```typescript
 Rfc9457Module.forRoot({
@@ -476,6 +477,29 @@ Rfc9457Module.forRoot({
 });
 ```
 
+### `onProblem`
+
+**Type**: `(problem: Readonly<ProblemDetail>, exception: unknown, request: Rfc9457Request) => void` | **Default**: none
+
+Called once for every problem response the filter is about to send, whatever its source: an `HttpException`, an exception claimed by `exceptionMapper`, or an unhandled one (in which case `onUnhandled` runs too). NestJS does not log `HttpException`s, and a mapped exception is considered handled, so without this hook a deliberate 503 leaves no trace on the server:
+
+```typescript
+Rfc9457Module.forRoot({
+  instanceStrategy: 'uuid',
+  onProblem: (problem, exception, request) => {
+    if (problem.status! >= 500) {
+      logger.error({ err: exception, instance: problem.instance, path: request.url });
+    }
+  },
+});
+```
+
+Like `onUnhandled`, it is for observability only: the response is sent regardless, and `problem` is typed `Readonly` because the response is serialized from it. It is not called when the response was already committed, or when the filter itself failed; both are logged.
+
+### Option validation
+
+Options are checked when the application starts, and a malformed one throws a `TypeError` naming it. Environment variables are the usual cause: `ConfigService.get<boolean>()` does not convert its value, so `CATCH_ALL_EXCEPTIONS=false` arrives as the string `'false'`, which would otherwise enable the option.
+
 ### Callback failure policy
 
 The error path is total: a failure inside any user-supplied callback never
@@ -494,11 +518,15 @@ replaces the problem-details response.
 - `instanceStrategy` throws → logged; the `instance` member is omitted.
 - `onUnhandled` throws → logged together with the original exception; the
   generic 500 problem response is still sent.
+- `onProblem` throws → logged; the problem response is still sent.
 - `responseHeaders` throws → logged; the response is sent without the
   callback's headers.
 - A header entry is invalid (from `responseHeaders` or a
   `ProblemDetailException`) → that entry is dropped and logged by name, never
   by value; the remaining headers and the problem response are sent.
+- A header entry describes the body's framing (`Content-Length`,
+  `Content-Encoding`, `Transfer-Encoding`, `Trailer`) → dropped and logged
+  likewise, because it would make the response unreadable.
 - The problem body cannot be serialized (a `BigInt`, a circular reference,
   or a throwing `toJSON()`/getter in an extension member or mapper result)
   → logged; a minimal problem document is sent at the same status, keeping
@@ -507,7 +535,8 @@ replaces the problem-details response.
 - An `Rfc9457ValidationException` is constructed with a non-array
   `validationErrors` (from untyped code) → a warning is logged and the
   response is sent with its status and an empty `errors` list.
-- Anything else fails inside the filter → logged, and a fixed problem
+- Anything else fails inside the filter → logged together with the original
+  exception, and a fixed problem
   document (`type: "about:blank"`, status-phrase `title`, and the
   exception's error status or 500) is sent with no `detail` and no
   extension members. It fails closed: the exception is not handed to
@@ -525,7 +554,8 @@ synchronous contracts — their return types don't admit a `Promise`, so an
 which means an `async` callback type-checks; the filter handles that case
 too: if the callback returns a thenable, its rejection is caught, logged
 together with the original exception, and never surfaces as an unhandled
-rejection. The generic 500 response is sent synchronously either way —
+rejection. The same goes for `onProblem`, except that only the rejection is
+logged. The response is sent synchronously either way —
 the library does not await the callback.
 
 ---
@@ -550,7 +580,8 @@ import { Rfc9457Module } from '@camcima/nestjs-rfc9457';
       useFactory: (config: ConfigService) => ({
         typeBaseUri: config.get<string>('PROBLEM_TYPE_BASE_URI'),
         instanceStrategy: 'uuid',
-        catchAllExceptions: config.get<boolean>('CATCH_ALL_EXCEPTIONS', false),
+        // Environment variables are strings, so compare rather than cast.
+        catchAllExceptions: config.get<string>('CATCH_ALL_EXCEPTIONS') === 'true',
       }),
     }),
   ],
@@ -598,7 +629,7 @@ Rfc9457Module.forRootAsync({
 
 ## Custom Exception Types
 
-Use the `@ProblemType()` decorator to attach RFC 9457 problem type metadata to your exception classes. The decorator stores a **template** with type identity fields (`type`, `title`, `status`). Occurrence-specific fields (`detail`, `instance`) are always resolved at runtime by the factory from the exception message and the configured instance strategy.
+Use the `@ProblemType()` decorator to attach RFC 9457 problem type metadata to your exception classes. The decorator stores a **template** with type identity fields (`type`, `title`, `status`). Occurrence-specific fields (`detail`, `instance`) are always resolved at runtime by the factory from the exception and the configured instance strategy.
 
 ```typescript
 import { HttpException } from '@nestjs/common';
@@ -682,7 +713,9 @@ export class CardDeclinedException extends PaymentException {
 }
 ```
 
-`@ProblemType()` can also decorate plain `Error` subclasses (not extending `HttpException`), but these are only handled by the factory when `catchAllExceptions: true` is set. Because that combination silently produces NestJS's default error body instead of your problem type, the filter logs a warning (once per exception class) naming the class and how to fix it, rather than leaving you to wonder why the decorator had no effect.
+`@ProblemType()` can also decorate plain `Error` subclasses (not extending `HttpException`), but these are only handled by the factory when `catchAllExceptions: true` is set. Their message becomes `detail` only if the decorator declares a 4xx `status`; otherwise it is treated as internal and logged, not sent. Because that combination silently produces NestJS's default error body instead of your problem type, the filter logs a warning (once per exception class) naming the class and how to fix it, rather than leaving you to wonder why the decorator had no effect.
+
+Decorating a subclass of `Rfc9457ValidationException` gives structured validation errors their own problem type: the decorator supplies the identity, and the `errors` array is still rendered.
 
 ### `ProblemDetailException`: one-off problems with extension members
 
@@ -737,6 +770,12 @@ throw new ProblemDetailException(
   { status: 429, title: 'Too Many Requests', retryAfterSeconds: 60 },
   { headers: { 'Retry-After': '60' } },
 );
+```
+
+**Wrapping an error.** Pass `cause` in the same argument to keep the original error for logs and error trackers. It is never sent to the client. The exception's own `message` is the problem's `detail`, or its `title` when there is none.
+
+```typescript
+throw new ProblemDetailException({ status: 503, title: 'Ledger Unavailable' }, { cause: error });
 ```
 
 Precedence is unchanged: a global [`exceptionMapper`](#exceptionmapper) that claims the exception still wins, and [`suppress5xxDetail`](#suppress5xxdetail) still strips `detail` from a 5xx (extension members are left alone).
@@ -898,6 +937,8 @@ SwaggerModule.setup('/api', app, () => {
 ```
 
 By default, this documents `400` and `500` responses on every route using `ProblemDetailDto`. The generated OpenAPI spec will show `application/problem+json` as the response media type with the correct schema.
+
+A status the controller class already documents, through its own or an inherited `@ApiResponse()`, is left as you wrote it.
 
 **Idempotent by design.** `applyProblemDetailResponses` is safe to call more than once. For a given controller and status, only the first call's options are applied — later calls for that same pair are no-ops. This means lazy document factories that run repeatedly (hot reload, multiple `SwaggerModule.setup()` calls for separate specs, etc.) never duplicate `@ApiResponse` metadata, and you don't need to guard the call site with your own "already applied" bookkeeping.
 
@@ -1121,7 +1162,7 @@ export class MySpecialExceptionFilter extends BaseExceptionFilter {
 | `Rfc9457ExceptionFilter`                       | Injectable class | Global exception filter; registered automatically by the module             |
 | `ProblemType`                                  | Decorator        | Class decorator that attaches problem type metadata to exception classes    |
 | `ProblemDetailException`                       | Class            | Throw a complete problem document, extension members and headers included   |
-| `ProblemDetailExceptionOptions`                | Interface        | Options for `ProblemDetailException` (`headers`)                            |
+| `ProblemDetailExceptionOptions`                | Interface        | Options for `ProblemDetailException` (`headers`, `cause`)                   |
 | `ProblemDetailWithStatus`                      | Type             | `ProblemDetail` with a required `status` — the `ProblemDetailException` arg |
 | `ProblemDetail`                                | Interface        | RFC 9457 response body shape with index signature for extension members     |
 | `ProblemTypeMetadata`                          | Interface        | Decorator options (`type`, `title`, `status`)                               |

@@ -1266,3 +1266,180 @@ describe('nil options', () => {
     expect(body.detail).toBe('Not here');
   });
 });
+
+describe('problem observability', () => {
+  let errorSpy: MockInstance;
+  let debugSpy: MockInstance;
+
+  beforeEach(() => {
+    errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    debugSpy = vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    errorSpy.mockRestore();
+    debugSpy.mockRestore();
+  });
+
+  describe('onProblem', () => {
+    it('receives every kind of problem with its exception and request', () => {
+      const onProblem = vi.fn();
+      const mapped = new Error('mapped');
+      const mocks = createMocks({
+        catchAllExceptions: true,
+        exceptionMapper: (e) => (e === mapped ? { status: 503 } : null),
+        onProblem,
+      });
+      const http4xx = new NotFoundException('gone');
+      const http5xx = new HttpException('boom', 500);
+      const unknown = new Error('bug');
+      for (const exception of [http4xx, http5xx, mapped, unknown]) {
+        mocks.filter.catch(exception, mocks.mockHost);
+      }
+      expect(onProblem.mock.calls.map(([problem, e]) => [problem.status, e])).toEqual([
+        [404, http4xx],
+        [500, http5xx],
+        [503, mapped],
+        [500, unknown],
+      ]);
+      expect(onProblem.mock.calls[0][2]).toBe(mocks.mockRequest);
+    });
+
+    it('is not called when the response is already committed', () => {
+      const onProblem = vi.fn();
+      const mocks = createMocks({ onProblem });
+      mocks.mockHttpAdapter.isHeadersSent.mockReturnValue(true);
+      mocks.filter.catch(new NotFoundException(), mocks.mockHost);
+      expect(onProblem).not.toHaveBeenCalled();
+    });
+
+    it('still sends the response when it throws', () => {
+      const mocks = createMocks({
+        onProblem: () => {
+          throw new Error('sink down');
+        },
+      });
+      mocks.filter.catch(new NotFoundException('gone'), mocks.mockHost);
+      expect(mocks.mockHttpAdapter.reply).toHaveBeenCalledWith(
+        mocks.mockResponse,
+        expect.objectContaining({ status: 404, detail: 'gone' }),
+        404,
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('onProblem'),
+        expect.stringContaining('sink down'),
+      );
+    });
+
+    it('contains an async rejection', async () => {
+      const mocks = createMocks({
+        onProblem: vi.fn().mockRejectedValue(new Error('sink down')),
+      });
+      mocks.filter.catch(new NotFoundException(), mocks.mockHost);
+      await vi.waitFor(() =>
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('onProblem'),
+          expect.stringContaining('sink down'),
+        ),
+      );
+    });
+  });
+
+  describe('with suppress5xxDetail', () => {
+    it('logs the message removed from a 5xx HttpException, with its instance', () => {
+      const mocks = createMocks({ suppress5xxDetail: true, instanceStrategy: 'uuid' });
+      mocks.filter.catch(new HttpException('boom detail', 500), mocks.mockHost);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/500.*boom detail.*\[instance: urn:uuid:/),
+        expect.any(String),
+      );
+    });
+
+    it('logs a mapped non-Error value', () => {
+      const mocks = createMocks({
+        suppress5xxDetail: true,
+        exceptionMapper: () => ({ status: 503 }),
+      });
+      mocks.filter.catch('raw failure', mocks.mockHost);
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('503'), {
+        exception: 'raw failure',
+      });
+    });
+
+    it('does not log an unhandled exception twice', () => {
+      const mocks = createMocks({ suppress5xxDetail: true, catchAllExceptions: true });
+      mocks.filter.catch(new Error('bug'), mocks.mockHost);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not log 4xx problems, or 5xx problems that onProblem receives', () => {
+      const plain = createMocks({ suppress5xxDetail: true });
+      plain.filter.catch(new NotFoundException(), plain.mockHost);
+      const observed = createMocks({ suppress5xxDetail: true, onProblem: () => undefined });
+      observed.filter.catch(new HttpException('boom', 500), observed.mockHost);
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('adapter-generated HTTP errors', () => {
+    const httpError = (statusCode: number) =>
+      Object.assign(new Error('request entity too large'), {
+        statusCode,
+        status: statusCode,
+        expose: statusCode < 500,
+      });
+
+    it('logs a client error at debug level without calling onUnhandled', () => {
+      const onUnhandled = vi.fn();
+      const mocks = createMocks({ catchAllExceptions: true, onUnhandled });
+      mocks.filter.catch(httpError(413), mocks.mockHost);
+      expect(onUnhandled).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining('413'));
+    });
+
+    it('still reports a server error as unhandled', () => {
+      const onUnhandled = vi.fn();
+      const mocks = createMocks({ catchAllExceptions: true, onUnhandled });
+      mocks.filter.catch(httpError(503), mocks.mockHost);
+      expect(onUnhandled).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('logs the original exception when the filter itself fails', () => {
+    const createSpy = vi.spyOn(ProblemDetailsFactory.prototype, 'create').mockImplementation(() => {
+      throw new Error('factory bug');
+    });
+    try {
+      const mocks = createMocks({ catchAllExceptions: true });
+      mocks.filter.catch(new Error('original cause'), mocks.mockHost);
+      mocks.filter.catch('raw cause', mocks.mockHost);
+      const logged = errorSpy.mock.calls.flat().map(String);
+      expect(logged).toContainEqual(expect.stringContaining('original cause'));
+      expect(logged).toContain('raw cause');
+      // String() on a null-prototype object throws; the response must still go out.
+      mocks.filter.catch(Object.create(null), mocks.mockHost);
+      expect(mocks.rawReply).toHaveBeenCalledTimes(3);
+    } finally {
+      createSpy.mockRestore();
+    }
+  });
+
+  it.each(['Transfer-Encoding', 'content-length', 'Content-Encoding', 'Trailer'])(
+    'drops the reserved %s header',
+    (name) => {
+      const mocks = createMocks();
+      mocks.filter.catch(
+        new ProblemDetailException(
+          { status: 400 },
+          { headers: { [name]: 'x', 'Retry-After': '1' } },
+        ),
+        mocks.mockHost,
+      );
+      const sent = mocks.mockHttpAdapter.setHeader.mock.calls.map((call) => call[1]);
+      expect(sent).toEqual(['Retry-After', 'Content-Type']);
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(name));
+    },
+  );
+});

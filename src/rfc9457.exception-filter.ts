@@ -2,13 +2,24 @@ import { ArgumentsHost, Catch, HttpException, Inject, Logger } from '@nestjs/com
 import { STATUS_CODES, validateHeaderName, validateHeaderValue } from 'node:http';
 import { BaseExceptionFilter, HttpAdapterHost } from '@nestjs/core';
 import { ProblemDetailsFactory } from './problem-details.factory';
-import {
-  RFC9457_MODULE_OPTIONS,
-  PROBLEM_CONTENT_TYPE,
-  PROBLEM_TYPE_METADATA_KEY,
-} from './rfc9457.constants';
+import { RFC9457_MODULE_OPTIONS, PROBLEM_CONTENT_TYPE } from './rfc9457.constants';
 import { ProblemDetail, Rfc9457ModuleOptions, Rfc9457Request } from './rfc9457.interfaces';
 import { ProblemDetailException } from './problem-detail.exception';
+import { isErrorStatus, readHttpError } from './utils/http-error';
+import { readProblemTypeMetadata } from './utils/problem-type-metadata';
+
+/**
+ * Headers a caller cannot supply, because they describe how the body written
+ * here is encoded or framed. A stray one (e.g. copied from an upstream
+ * response) makes the whole response unreadable. `Content-Type` is reserved
+ * too, by being set last.
+ */
+const RESERVED_HEADERS = new Set([
+  'content-encoding',
+  'content-length',
+  'trailer',
+  'transfer-encoding',
+]);
 
 @Catch()
 export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
@@ -64,11 +75,24 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
         'Rfc9457ExceptionFilter failed while handling an exception; sending a minimal problem response',
         filterError instanceof Error ? filterError.stack : undefined,
       );
+      this.logDuringFailure(exception);
       this.sendFailClosed(exception, host);
       return;
     }
     if (!handled) {
       super.catch(exception, host);
+    }
+  }
+
+  /** Records the exception being handled when the filter failed. Must not throw. */
+  private logDuringFailure(exception: unknown): void {
+    try {
+      this.logger.error(
+        'Exception being handled when Rfc9457ExceptionFilter failed',
+        exception instanceof Error ? exception.stack : String(exception),
+      );
+    } catch {
+      // A value that cannot be stringified: the filter failure is already logged.
     }
   }
 
@@ -112,7 +136,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     if (exception instanceof HttpException) {
       try {
         const status = exception.getStatus();
-        if (this.isErrorStatus(status)) {
+        if (isErrorStatus(status)) {
           return status;
         }
       } catch {
@@ -162,7 +186,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     // standard body at the requested status.
     // Note this runs after the mapper: a mapper that deliberately claims such
     // an exception still wins.
-    if (isHttpException && !this.isErrorStatus(exception.getStatus())) {
+    if (isHttpException && !isErrorStatus(exception.getStatus())) {
       return false;
     }
 
@@ -189,17 +213,22 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     // identifier can travel with the log line: under `instanceStrategy: 'uuid'`
     // that is the only thing tying the client's copy of the problem to this
     // stack trace.
+    //
+    // An HTTP client error raised by the adapter (e.g. a 413 from the body
+    // parser) is not a bug, and any client can cause one at will, so it must
+    // not page anybody.
+    let reported = false;
     if (!isHttpException) {
-      this.reportUnhandled(exception, request, body);
+      reported = true;
+      if (status < 500 && readHttpError(exception)) {
+        this.logger.debug(`HTTP adapter error answered with status ${status}`);
+      } else {
+        this.reportUnhandled(exception, request, body);
+      }
     }
 
-    this.sendProblem(response, body, status, exception, request);
+    this.sendProblem(response, body, status, exception, request, reported);
     return true;
-  }
-
-  /** Library policy: problem documents are emitted for 400-599 only. */
-  private isErrorStatus(status: number): boolean {
-    return Number.isInteger(status) && status >= 400 && status <= 599;
   }
 
   /**
@@ -220,36 +249,72 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
       this.logOriginal(exception, problem);
       return;
     }
+    const { onUnhandled } = this.options;
+    // onUnhandled is observability-only: its failure must never replace the
+    // response. Log the callback failure AND the original exception so neither
+    // trail is lost.
+    this.runObserver(
+      () => onUnhandled(exception, request, problem),
+      'onUnhandled',
+      '; falling back to default logging',
+      () => this.logOriginal(exception, problem),
+    );
+  }
+
+  /**
+   * Makes the outgoing problem visible to the application: via `onProblem` when
+   * configured. Otherwise, when `suppress5xxDetail` removes a server error's
+   * message from the response, logs it so that it is not lost altogether.
+   */
+  private observeProblem(
+    exception: unknown,
+    request: Rfc9457Request,
+    problem: ProblemDetail,
+    status: number,
+    alreadyReported: boolean,
+  ): void {
+    const { onProblem } = this.options;
+    if (onProblem) {
+      this.runObserver(() => onProblem(problem, exception, request), 'onProblem');
+    } else if (this.options.suppress5xxDetail && status >= 500 && !alreadyReported) {
+      this.logOriginal(exception, problem, `Server error answered with status ${status}`);
+    }
+  }
+
+  /**
+   * Runs an observability callback without letting it affect the response.
+   * Such callbacks are typed `=> void`, but TypeScript allows an `async` one
+   * there too (Promise<void> is assignable to void). If the callback returns a
+   * thenable, a rejection handler is attached so a rejected promise never
+   * becomes an unhandled rejection and crashes the process. The response write
+   * must stay synchronous, so it is intentionally not awaited.
+   */
+  private runObserver(
+    callback: () => unknown,
+    name: string,
+    consequence = '',
+    onFailure?: () => void,
+  ): void {
+    const fail = (outcome: string, callbackError: unknown): void => {
+      this.logger.error(
+        `${name} callback ${outcome}${consequence}`,
+        callbackError instanceof Error ? callbackError.stack : undefined,
+      );
+      onFailure?.();
+    };
     try {
-      const maybeThenable = this.options.onUnhandled(exception, request, problem) as unknown;
-      // onUnhandled is typed `=> void`, but TypeScript allows an `async`
-      // callback there too (Promise<void> is assignable to void). If the
-      // callback returned a thenable, attach a rejection handler so a
-      // rejected promise never becomes an unhandled rejection and crashes
-      // the process. The response write below must stay synchronous, so
-      // this is intentionally not awaited.
+      const maybeThenable = callback();
       if (
         maybeThenable !== null &&
         (typeof maybeThenable === 'object' || typeof maybeThenable === 'function') &&
         typeof (maybeThenable as PromiseLike<unknown>).then === 'function'
       ) {
-        Promise.resolve(maybeThenable as PromiseLike<unknown>).catch((callbackError: unknown) => {
-          this.logger.error(
-            'onUnhandled callback rejected; falling back to default logging',
-            callbackError instanceof Error ? callbackError.stack : undefined,
-          );
-          this.logOriginal(exception, problem);
-        });
+        Promise.resolve(maybeThenable as PromiseLike<unknown>).catch((callbackError: unknown) =>
+          fail('rejected', callbackError),
+        );
       }
     } catch (callbackError) {
-      // onUnhandled is observability-only: its failure must never replace
-      // the response. Log the callback failure AND the original exception
-      // so neither trail is lost.
-      this.logger.error(
-        'onUnhandled callback threw; falling back to default logging',
-        callbackError instanceof Error ? callbackError.stack : undefined,
-      );
-      this.logOriginal(exception, problem);
+      fail('threw', callbackError);
     }
   }
 
@@ -261,10 +326,10 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
    * Emitted once per exception class.
    */
   private warnIfDecoratedButDelegated(exception: unknown): void {
-    if (exception == null || typeof exception !== 'object') return;
-    const constructor = exception.constructor;
-    if (!constructor || this.warnedDecoratedClasses.has(constructor)) return;
-    if (!Reflect.getMetadata(PROBLEM_TYPE_METADATA_KEY, constructor)) return;
+    if (!readProblemTypeMetadata(exception)) return;
+    // Metadata is read from the class, so there is one.
+    const { constructor } = exception as object;
+    if (this.warnedDecoratedClasses.has(constructor)) return;
     this.warnedDecoratedClasses.add(constructor);
     this.logger.warn(
       `${constructor.name} carries @ProblemType() metadata but does not extend HttpException, ` +
@@ -317,6 +382,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     status: number,
     exception: unknown,
     request: Rfc9457Request,
+    alreadyReported = false,
   ): void {
     const httpAdapter = this.adapterHost.httpAdapter;
     if (httpAdapter.isHeadersSent(response)) {
@@ -327,6 +393,7 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
       httpAdapter.end(response);
       return;
     }
+    this.observeProblem(exception, request, body, status, alreadyReported);
     const headers = this.resolveHeaders(body, exception, request);
     if (headers) {
       for (const [name, value] of Object.entries(headers)) {
@@ -384,6 +451,12 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
    * may carry a credential.
    */
   private isValidHeader(name: string, value: string): boolean {
+    if (RESERVED_HEADERS.has(name.toLowerCase())) {
+      this.logger.error(
+        `Dropping reserved response header ${JSON.stringify(name)}; the library sets the headers that frame the body`,
+      );
+      return false;
+    }
     try {
       validateHeaderName(name);
       validateHeaderValue(name, value);
@@ -396,20 +469,20 @@ export class Rfc9457ExceptionFilter extends BaseExceptionFilter {
     }
   }
 
-  private logOriginal(exception: unknown, problem?: ProblemDetail): void {
+  private logOriginal(
+    exception: unknown,
+    problem: ProblemDetail,
+    summary = 'Unhandled non-HTTP exception',
+  ): void {
     // The instance identifier is the only handle a client can quote back, so
     // it belongs in the log line whenever one was generated.
-    const instance =
-      typeof problem?.instance === 'string' ? ` [instance: ${problem.instance}]` : '';
+    const instance = typeof problem.instance === 'string' ? ` [instance: ${problem.instance}]` : '';
     if (exception instanceof Error) {
       // Pass stack as 2nd arg so NestJS routes it through its stack-trace
       // slot while preserving the constructor's context (`Rfc9457ExceptionFilter`).
-      this.logger.error(
-        `Unhandled non-HTTP exception: ${exception.message}${instance}`,
-        exception.stack,
-      );
+      this.logger.error(`${summary}: ${exception.message}${instance}`, exception.stack);
     } else {
-      this.logger.error(`Unhandled non-HTTP exception (non-Error value thrown)${instance}`, {
+      this.logger.error(`${summary} (non-Error value thrown)${instance}`, {
         exception,
       });
     }
