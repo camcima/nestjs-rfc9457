@@ -72,5 +72,10 @@ overrides:
   # 2026-10-25 (db5d439): GHSA-4qv8-2p9j-2685, GHSA-f72v-6w45-q472, GHSA-xjj6-f33q-929c;
   # release-it pins undici exactly.
   release-it>undici: ^7.30.1
+  # 2026-12-22: GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing). Bounded below so that
+  # packages asking for semver 5 or 6 are left alone.
+  'semver@>=7.0.0 <7.8.6': ^7.8.6
   # 2026-04-06 (e6e4c49) and 2026-06-23 (730661f, #84): OSV findings in dev dependencies.
   undici@<7.29.0: ^7.29.0
+  # 2026-12-22: GHSA-p4f5-76q4-ffq7 (critical); reaches this repo through vitest and unplugin-swc.
+  'vite@>=8.3.0 <8.3.7': ^8.3.7
